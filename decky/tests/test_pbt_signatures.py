@@ -2,11 +2,14 @@
 import json
 
 import pytest
-from hypothesis import HealthCheck, given, settings, strategies as st
 
-from inkterface_core import proto as P
-from inkterface_core.catalog import index as CI
-from inkterface_core.ota import ed25519, manifest as M
+pytest.importorskip("hypothesis")  # optional: a bare `pip install pytest` still runs the rest of the suite
+
+from hypothesis import HealthCheck, given, settings, strategies as st  # noqa: E402
+
+from inkterface_core import proto as P  # noqa: E402
+from inkterface_core.catalog import index as CI  # noqa: E402
+from inkterface_core.ota import ed25519, manifest as M  # noqa: E402
 
 PBT = settings(
     max_examples=25,

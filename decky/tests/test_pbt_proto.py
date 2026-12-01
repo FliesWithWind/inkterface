@@ -1,7 +1,11 @@
 """Property-based tests for the USB frame codec (requirements 1.5 and 1.7)."""
-from hypothesis import HealthCheck, given, settings, strategies as st
+import pytest
 
-from inkterface_core import proto as P
+pytest.importorskip("hypothesis")  # optional: a bare `pip install pytest` still runs the rest of the suite
+
+from hypothesis import HealthCheck, given, settings, strategies as st  # noqa: E402
+
+from inkterface_core import proto as P  # noqa: E402
 
 PBT = settings(
     max_examples=50,

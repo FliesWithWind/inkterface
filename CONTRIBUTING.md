@@ -19,7 +19,7 @@ tests are compiled and run by pytest), Node 24 (vitest 5 does not start on Node 
 `npx pnpm@9`.
 
 ```sh
-pip install pytest pyserial cryptography coverage   # pyserial and cryptography: opt-in cross-check tests only
+pip install pytest==9.1.1 pyserial==3.5 cryptography==44.0.0 coverage==7.17.2 hypothesis==6.170.27   # versions as in CI; pyserial, cryptography, hypothesis: optional (their tests skip when missing)
 cd decky && npx pnpm@9 install --frozen-lockfile
 decky/scripts/vendor.sh   # from the repo root: the pinned, sha256-checked Pillow and certifi (they are not in git; no-op when current)
 ```
