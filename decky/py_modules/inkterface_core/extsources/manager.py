@@ -52,18 +52,26 @@ def _write_private(path: Path, doc: dict) -> None:
         raise
 
 
-def _destination(pkg: SourcePackage) -> str:
-    """Where a declarative source sends its settings, for the user to read: the host of its address template."""
+def _destination(pkg: SourcePackage, values: dict) -> str:
+    """Where a declarative source sends its saved settings, for the user to read. The host of its address template, built
+    with the saved NON-secret settings; when the host comes from a secret setting, or from a setting that is not set, it says so."""
     if pkg.kind == "code":
         return "wherever its code sends them"
+    secrets = set(pkg.secret_keys)
     url = pkg.url
-    if url.startswith("{"):
-        key = re.match(r"\{settings\.([a-z][a-z0-9_]*)", url)
-        return f"the address in its “{key.group(1) if key else 'url'}” setting"
+    whole = url.startswith("{")
+    auth = url if whole else url.split("://", 1)[1].split("/", 1)[0].split("?", 1)[0].split("#", 1)[0].rsplit("@", 1)[-1]   # without user:password@
+    keys = re.findall(r"\{settings\.([a-z][a-z0-9_]*)", auth)
+    for k in keys:
+        if k in secrets:
+            return f"a host taken from its secret “{k}” setting, which cannot be shown"
+        if values.get(k) in (None, ""):
+            return f"a host built from its “{k}” setting, which is not set yet"
     try:
-        return urllib.parse.urlsplit(re.sub(r"\{[^{}]*\}", "x", url)).hostname or "an address it sets"
-    except ValueError:
-        return "an address it sets"
+        built = expand(url if whole else auth, values, whole=True)
+        return urllib.parse.urlsplit(built if whole else "//" + built).hostname or "an address it builds from its settings"
+    except (NotConfigured, ValueError):
+        return "an address it builds from its settings"
 
 
 class SourceManager:
@@ -137,7 +145,7 @@ class SourceManager:
                 return
             wanted, errors = {}, {}
             for info in self.store.list():
-                if info.enabled:
+                if info.enabled and info.id not in self._confirm:   # a pending confirmation wins over the store's flag
                     try:
                         wanted[info.id] = (info, load_source(info.path, info.id))
                     except (ScreenError, PackageError) as e:
@@ -178,7 +186,9 @@ class SourceManager:
         values = self._effective(pkg)
         secrets = set(pkg.secret_keys)
         if info.id in self._confirm:
-            d["confirm"] = {**self._confirm[info.id], "sends_to": _destination(pkg)}
+            c = self._confirm[info.id]
+            d["confirm"] = {"from": c["from"], "version": c["version"] or info.version, "sends_to": _destination(pkg, values)}
+            d["enabled"] = False                    # whatever the store says: a source that waits for confirmation does not run
         d.update(kind=pkg.kind, interval=pkg.interval, provides=list(pkg.provides),
                  settings_schema=[{k: v for k, v in s.items() if not (k == "default" and s.get("secret"))} for s in pkg.settings],
                  settings={k: (("set" if v else "unset") if k in secrets else v) for k, v in values.items()})
@@ -215,7 +225,7 @@ class SourceManager:
 
     # -- changing -----------------------------------------------------------------------------------------
     def _enabled_count(self) -> int:
-        return sum(1 for i in self.store.list() if i.enabled)
+        return sum(1 for i in self.store.list() if i.enabled and i.id not in self._confirm)
 
     def _secret_holders(self) -> dict[str, str]:
         """{id: installed version} of the sources that have a secret value saved."""
@@ -233,12 +243,41 @@ class SourceManager:
         """Install or upgrade. An upgrade of a declarative source that has a saved secret is installed OFF until the user
         confirms: a new version may send the saved address or key somewhere else, and nothing else would tell them."""
         with self._lock:
+            # Fail closed: the marker is on disk BEFORE the new version exists, for every source that holds a secret (the id is
+            # not known before the zip is read). A full disk or a crash at any later step then leaves the upgraded source
+            # not running; `sync()` never runs a source with a pending confirmation, whatever the store says.
             holders = self._secret_holders()
-            info = self.store.install(source)
-            if info.id in holders and not info.has_code:   # a code source asks for a new approval anyway
+            marked = {pid: {"from": v, "version": ""} for pid, v in holders.items()}
+            before = dict(self._confirm)
+            self._confirm.update(marked)
+            if marked:
+                try:
+                    self._save_values()
+                except BaseException:
+                    self._confirm = before
+                    raise
+            try:
+                info = self.store.install(source)
+            except BaseException:
+                self._confirm = before            # nothing was installed: take the markers back (best effort; a stale one only stops a source)
+                if marked:
+                    try:
+                        self._save_values()
+                    except OSError:
+                        log.error("could not clear the pending confirmations after a failed install")
+                raise
+            upgraded = info.id in holders and not info.has_code   # a code source asks for a new approval anyway
+            self._confirm = {k: v for k, v in self._confirm.items() if k not in marked or (k == info.id and upgraded)}
+            if upgraded:
                 self._confirm[info.id] = {"from": holders[info.id], "version": info.version}
-                self.store.disable(info.id)
-                self._save_values()
+            try:
+                if marked:
+                    self._save_values()
+                if upgraded:
+                    self.store.disable(info.id)
+            except BaseException:
+                self._confirm = {**before, **marked}   # the markers on disk stay: closed
+                raise
             self._drop_stale_values(info)
             self.sync()
             return self.view(self.store.get(info.id))
@@ -255,7 +294,8 @@ class SourceManager:
         if pid in self._confirm:
             c = self._confirm[pid]
             try:
-                where = _destination(load_source(self.store.get(pid).path, pid))
+                pkg = load_source(self.store.get(pid).path, pid)
+                where = _destination(pkg, self._effective(pkg))
             except (ScreenError, PackageError):
                 where = "an address it sets"
             raise PackageError(f"{pid}: updated from {c['from']} to {c['version']} and it will send your saved settings to {where}; "
@@ -267,8 +307,9 @@ class SourceManager:
             c = self._confirm.get(pid)
             if c is None:
                 raise PackageError(f"{pid}: nothing to confirm")
-            if version != c["version"]:
-                raise PackageError(f"{pid}: the installed version is {c['version']}, not {version}")
+            installed = c["version"] or self.store.get(pid).version
+            if version != installed:
+                raise PackageError(f"{pid}: the installed version is {installed}, not {version}")
             if self._enabled_count() >= MAX_ENABLED:
                 raise PackageError(f"at most {MAX_ENABLED} data sources can be on at once")
             del self._confirm[pid]

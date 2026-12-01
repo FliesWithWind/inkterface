@@ -384,3 +384,23 @@ def test_the_time_zone_cache_is_bounded():
         assert tz.get_zone(f"Nope/Zone{i}") is None
     assert len(tz._cache) <= tz.MAX_CACHED
     assert tz.get_zone("Europe/Berlin") is not None
+
+
+def test_the_scrubber_keeps_ordinary_words_of_a_secret_address():
+    """Review: a Google-style address made every error read '*** service unavailable for host ***.google.com'."""
+    secret = "https://calendar.google.com/calendar/ical/me%40example.com/private-0123456789abcdef0123456789abcdef/basic.ics"
+    over = {"url": "{settings.url}", "settings": [{"key": "url", "type": "string", "default": "", "secret": True}]}
+    msg = "calendar service unavailable for host calendar.google.com (ical)"
+    import tempfile, pathlib
+    s = make(pathlib.Path(tempfile.mkdtemp()), values={"url": secret}, fetch=FakeFetch(fetch_error(msg + " token private-0123456789abcdef0123456789abcdef")), **over)
+    with pytest.raises(SourceError) as e:
+        s.poll()
+    assert msg in str(e.value)                                      # ordinary words stay
+    assert "private-0123456789abcdef0123456789abcdef" not in str(e.value)   # the token goes
+
+
+def test_only_pieces_of_a_secret_address_that_are_long_enough_are_removed_on_their_own():
+    from inkterface_core.extsources.sources import MIN_PIECE, secret_forms
+    forms = secret_forms("https://h.example/calendar/ical/abcdefghijklmnop/basic.ics")
+    assert "calendar" not in forms and "ical" not in forms and "basic.ics" not in forms
+    assert "abcdefghijklmnop" in forms and MIN_PIECE == 16

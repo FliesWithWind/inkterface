@@ -315,3 +315,24 @@ def test_a_recurring_event_that_spans_the_spring_forward_hour_ends_at_the_right_
 def test_duration_is_exact_time_across_the_change():
     res = run(ics("UID:1\nSUMMARY:x\nDTSTART;TZID=Europe/Berlin:20270328T013000\nDURATION:PT2H"), now=dt.datetime(2027, 3, 20, tzinfo=UTC))
     assert res.events[0]["end"] == "2027-03-28T04:30:00+02:00"
+
+
+def test_a_multi_day_series_keeps_its_wall_clock_end_after_the_first_instance_crossed_a_daylight_saving_change():
+    # Fri 09:00 to Mon 17:00; the first instance (27 to 30 Mar 2026) crosses spring forward on the 29th
+    text = ics("UID:1\nSUMMARY:trip\nDTSTART;TZID=Europe/Berlin:20260327T090000\nDTEND;TZID=Europe/Berlin:20260330T170000\nRRULE:FREQ=WEEKLY;COUNT=3")
+    res = run(text, now=dt.datetime(2026, 3, 26, tzinfo=UTC), n=3)
+    assert [(e["start"], e["end"]) for e in res.events] == [
+        ("2026-03-27T09:00:00+01:00", "2026-03-30T17:00:00+02:00"),
+        ("2026-04-03T09:00:00+02:00", "2026-04-06T17:00:00+02:00"),     # was 16:00 when the whole length was taken as elapsed time
+        ("2026-04-10T09:00:00+02:00", "2026-04-13T17:00:00+02:00")]
+
+
+def test_a_duration_of_days_is_nominal_and_the_rest_exact():
+    res = run(ics("UID:1\nSUMMARY:x\nDTSTART;TZID=Europe/Berlin:20260327T090000\nDURATION:P3DT8H"), now=dt.datetime(2026, 3, 26, tzinfo=UTC))
+    assert res.events[0]["end"] == "2026-03-30T17:00:00+02:00"
+
+
+def test_an_end_in_another_zone_than_the_start_is_exact_time():
+    text = ics("UID:1\nSUMMARY:flight\nDTSTART;TZID=Europe/Berlin:20261202T100000\nDTEND;TZID=America/New_York:20261202T120000\nRRULE:FREQ=DAILY;COUNT=2")
+    res = run(text, n=2)
+    assert [e["end"] for e in res.events] == ["2026-12-02T18:00:00+01:00", "2026-12-03T18:00:00+01:00"]

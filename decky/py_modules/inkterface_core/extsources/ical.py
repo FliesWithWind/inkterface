@@ -258,6 +258,12 @@ def _plus(when: dt.datetime, td: dt.timedelta) -> dt.datetime:
     return (when.astimezone(_UTC) + td).astimezone(when.tzinfo)
 
 
+def _shift(when: dt.datetime, td: dt.timedelta) -> dt.datetime:
+    """`when` plus a DURATION the way RFC 5545 reads it: whole days are nominal (same wall clock time), the rest is exact time."""
+    days = dt.timedelta(days=td.days)
+    return _plus((when.replace(tzinfo=None) + days).replace(tzinfo=when.tzinfo), td - days)
+
+
 def _key(v):
     """Comparable identity of an occurrence start (RECURRENCE-ID, EXDATE): the instant, or the date."""
     return v.astimezone(_UTC) if isinstance(v, dt.datetime) else v
@@ -283,7 +289,7 @@ def _build(props, default_tz, warn):
                 end = None   # a date end for a timed start (or the reverse) is a broken event: treat as no end
         elif "DURATION" in by:
             td = _parse_duration(by["DURATION"][0][1])
-            end = start + dt.timedelta(days=max(td.days + bool(td.seconds), 1)) if all_day else _plus(start, td)
+            end = start + dt.timedelta(days=max(td.days + bool(td.seconds), 1)) if all_day else _shift(start, td)
         if end is None:
             end = start + dt.timedelta(days=1) if all_day else start
         if end < start:
@@ -320,7 +326,16 @@ def _occurrences(ev: _Ev, now: dt.datetime, horizon: dt.datetime, tz, warn, skip
     """(start, end) of the occurrences of `ev` that have not ended at `now` and begin before `horizon`; at most `limit`."""
     all_day = not isinstance(ev.start, dt.datetime)
     today = now.astimezone(tz).date()
-    length = ev.end - ev.start if all_day else ev.end.astimezone(_UTC) - ev.start.astimezone(_UTC)   # real time, not wall clock
+    if all_day:
+        length = ev.end - ev.start
+    else:
+        # the event's own zone decides: whole wall-clock days are nominal, the part of a day after them is exact time, so a
+        # Fri 09:00 - Mon 17:00 series that began over a DST change still ends at 17:00 later on
+        same_zone = ev.end.tzinfo is ev.start.tzinfo
+        days = dt.timedelta(days=max((ev.end.replace(tzinfo=None) - ev.start.replace(tzinfo=None)).days, 0) if same_zone else 0)
+        mid = (ev.start.replace(tzinfo=None) + days).replace(tzinfo=ev.start.tzinfo)
+        sub = max(ev.end.astimezone(_UTC) - mid.astimezone(_UTC), dt.timedelta(0))
+        length = days + sub
 
     def live(s, e):
         if all_day:
@@ -355,7 +370,7 @@ def _occurrences(ev: _Ev, now: dt.datetime, horizon: dt.datetime, tz, warn, skip
         if (until is not None and s > until) or (rule["count"] is not None and n >= rule["count"]) or early(s):
             break
         n += 1
-        e = s + length if all_day else _plus(s, length)
+        e = s + length if all_day else _plus((s.replace(tzinfo=None) + days).replace(tzinfo=zone), sub)
         if _key(s) not in skip and live(s, e):
             out.append((s, e))
             if len(out) >= limit:

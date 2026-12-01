@@ -32,7 +32,8 @@ The card header says what the source is doing: **On**, **Off**, **Needs setup** 
 **Enabled** turns it off and on; at most **16** sources can be on at once. **Uninstall** also deletes its saved settings.
 
 **Upgrades.** Upgrading a declarative source that has a **saved secret** (an address or an API key) installs the new version **off**, and the card says *Needs confirmation* and **to which host** it now sends
-your saved settings. A new version could point the same setting somewhere else, so nothing is sent until you press **Confirm and turn on**. Without a saved secret an upgrade just keeps running. Code sources ask for approval again on every upgrade anyway.
+your saved settings (the host of its address, built with your saved non-secret settings; if the host comes from a secret setting, or one that is not set, the card says so instead of guessing).
+The record that it waits is written **before** the new version is installed, so a full disk or a crash at any point leaves the source off, never on with the old secret and a new address. A new version could point the same setting somewhere else, so nothing is sent until you press **Confirm and turn on**. Without a saved secret an upgrade just keeps running. Code sources ask for approval again on every upgrade anyway.
 
 **Your address and keys stay private.** A setting a package marks as secret (a calendar address, an API key) is stored in `sources/settings.json` in the plugin's settings
 folder with mode `0600`, is never shown again (the UI only says *saved* or *not set*), is never returned by any call, never put into the data snapshot, never written to the log and
@@ -117,7 +118,7 @@ For an all-day event `start` and `end` are dates and `end` is the day **after** 
 
 What is read: `UTC`, `TZID=<IANA name>`, floating (read in the source's zone) and all-day times; `DTEND` and `DURATION`; recurring events with `RRULE` `FREQ` DAILY, WEEKLY, MONTHLY or YEARLY
 with `INTERVAL`, `COUNT`, `UNTIL`, plain-weekday `BYDAY` (WEEKLY, and DAILY as a filter), `EXDATE` and `RECURRENCE-ID` overrides (moved or cancelled single occurrences); `STATUS:CANCELLED` events are skipped.
-Occurrences keep their wall-clock time across daylight saving. Recurrences are expanded up to one year ahead.
+Occurrences keep their wall-clock time across daylight saving, and so does the length: whole days of an event are nominal (a Fri 09:00 to Mon 17:00 series ends at 17:00 every week), the part of a day after them is exact time. Recurrences are expanded up to one year ahead.
 
 **Not supported** (the event shows its **first occurrence only** and the source's warning names the part): `FREQ` HOURLY and shorter, `BYSETPOS`, ordinal `BYDAY` (`2MO`, `-1FR`), `BYMONTHDAY` or `BYMONTH` other than the
 start's own, `BYYEARDAY`, `BYWEEKNO`, `BYHOUR` / `BYMINUTE` / `BYSECOND`, a `WKST` other than `MO`, `RDATE`. `VTIMEZONE` blocks are ignored: a `TZID` that is not an IANA name (Outlook's `W. Europe Standard Time`) falls back to
@@ -200,7 +201,7 @@ installed from a zip in Developer mode.
 | Runs author code | **no** | only after the user approved the exact sha256; re-hashed before every poll; a change revokes it |
 | Where its values go | `ext.<id>.<key>` only; built-in keys cannot be overwritten, keys are validated | same wrapper |
 | Network | https only (redirects included), 2 MiB, 15 s, through one injectable `fetch`; the address is never put in an error | **full network as the plugin user**, see below |
-| Secret settings | `0600` file, never in the snapshot or the API; an exact copy of the value (and its percent, form, JSON and base64 encodings, and the path / token part of an address) is removed from errors and warnings; fixed error texts never contain the address | same removal; the code itself receives them |
+| Secret settings | `0600` file, never in the snapshot or the API; an exact copy of the value (and its percent, form, JSON and base64 encodings, and the long pieces of an address: its path, query and path segments of 16 or more characters, so the token goes but a word like `calendar` stays) is removed from errors and warnings; fixed error texts never contain the address | same removal; the code itself receives them |
 | Upgrades | a new version of a source with a saved secret is off until the user confirms where it now sends it | new approval of the exact code |
 | Resources | one thread per source, 16 sources at most, 64 KiB output, backoff on failure | timeout 20 s, memory 512 MB, CPU, file size, no fork, few file descriptors, 1 MiB answer |
 

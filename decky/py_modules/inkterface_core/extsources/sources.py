@@ -33,6 +33,7 @@ PREFIX = "ext."
 MAX_OUTPUT_BYTES = 64 * 1024
 MAX_URL_CHARS = 2000
 REDACTED = "***"
+MIN_PIECE = 16   # shortest path segment / query of a secret address that is removed on its own
 
 
 def secret_forms(secret: str) -> list[str]:
@@ -50,7 +51,8 @@ def secret_forms(secret: str) -> list[str]:
         except ValueError:
             u = None
         if u is not None:
-            forms |= {p for p in (u.path, u.query, u.password, *u.path.split("/")) if p and len(p) >= 8}
+            # the token part of an address, but not ordinary words of it ("calendar", "ical"): only long pieces
+            forms |= {p for p in (u.path, u.query, u.password, *u.path.split("/")) if p and len(p) >= MIN_PIECE}
     return sorted((f for f in forms if f), key=len, reverse=True)
 
 

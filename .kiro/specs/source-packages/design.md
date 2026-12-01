@@ -57,7 +57,9 @@ decky/src/         components/DataSources.tsx on the Settings page, api.ts, Appr
 - **One work budget per feed.** `parse_ical` owns a `_Budget` (200000 steps, 2 s) that every recurrence series spends from, one tick per candidate date. The per-series caps alone multiplied (2000 series x 20000 steps = 40 s of CPU).
   A series without `COUNT` also starts near today instead of at its first date. When the budget is spent the already expanded events are published and a warning says so.
 - **Upgrades re-confirm.** `SourceManager.install` notes which sources hold a saved secret; if one is upgraded (declarative kind), the new version is installed disabled and `settings.json` records `confirm: {id: {from, version}}`.
-  `view()` shows `confirm: {from, version, sends_to}` (the host of the new address template), `set_enabled` refuses, `confirm_source(id, version)` enables. Code sources already need a new approval.
+  `view()` shows `confirm: {from, version, sends_to}` (the host of the new address template, rendered with the saved non-secret settings; a host that comes from a secret or unset setting is named as such), `set_enabled` refuses, `confirm_source(id, version)` enables. Code sources already need a new approval.
+  Fail closed: because the upgraded id is only known after the zip is read, the marker is first written for **every** source that holds a secret, **before** `store.install`; afterwards the others are released. A pending marker also wins over the store's enabled flag in `sync()`, so a crash or a full disk at any step leaves the source off. A marker without a version confirms whatever version is installed.
+- **Event length across DST:** whole days of an event are nominal and the part after them is exact time, in the event's own zone (RFC 5545 reading of DURATION), for the first instance and every later one.
 - **Accepted, documented limits:** no SSRF filtering (a LAN home server over https is a legitimate source), and an approved code source can read other sources' secrets and `host.json`.
 
 ### Poll pipeline
