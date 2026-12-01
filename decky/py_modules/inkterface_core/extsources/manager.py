@@ -79,7 +79,9 @@ def _destination(pkg: SourcePackage, values: dict) -> str:
     secrets = set(pkg.secret_keys)
     url = pkg.url
     whole = url.startswith("{")
-    auth = url if whole else url.split("://", 1)[1].split("/", 1)[0].split("?", 1)[0].split("#", 1)[0].rsplit("@", 1)[-1]   # without user:password@
+    auth = url if whole else url.split("://", 1)[1].split("/", 1)[0].split("?", 1)[0].split("#", 1)[0]
+    if "@" in auth:
+        return "an address whose host cannot be used"        # user:password@host is refused (hosts.py), whatever the part after it says
     keys = re.findall(r"\{settings\.([a-z][a-z0-9_]*)", auth)
     for k in keys:
         if k in secrets:

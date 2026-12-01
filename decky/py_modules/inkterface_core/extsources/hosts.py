@@ -69,8 +69,10 @@ def normalise_host(raw: str) -> str:
     return host
 
 
-def _split(url: str) -> tuple[str, str, str, str]:
-    """(scheme, userinfo with '@' or '', raw host as written, port part with ':' or '') of an address."""
+def _split(url: str) -> tuple[str, str, str]:
+    """(scheme, raw host as written, port part with ':' or '') of an https address. An address with a user name or password
+    (`user@host`, `a@b`, `a\\@b`) is refused: no source can use one, and refusing it means the host that is read is the host that is
+    connected to, with nothing in front of it that a resolver or a proxy might read differently."""
     try:
         parts = urllib.parse.urlsplit(url)
         netloc = parts.netloc
@@ -78,7 +80,9 @@ def _split(url: str) -> tuple[str, str, str, str]:
         raise HostError("the address is not valid") from None
     if parts.scheme.lower() != "https":
         raise HostError("the address must start with https://")
-    userinfo, at, hostport = netloc.rpartition("@")
+    if "@" in netloc:
+        raise HostError("the address must not contain a user name or password")
+    hostport = netloc
     if hostport.startswith("["):
         end = hostport.find("]")
         if end < 0:
@@ -89,17 +93,17 @@ def _split(url: str) -> tuple[str, str, str, str]:
         port = colon + port
     if port and not re.fullmatch(r":[0-9]{1,5}", port):
         raise HostError("the port is not valid")
-    return parts.scheme, userinfo + at, host, port
+    return parts.scheme, host, port
 
 
 def host_of_url(url: str) -> str:
-    """The normalised host of an https address (userinfo and port ignored). Raises HostError."""
-    return normalise_host(_split(url)[2])
+    """The normalised host of an https address (the port is ignored; an address with userinfo is refused). Raises HostError."""
+    return normalise_host(_split(url)[1])
 
 
 def with_host(url: str, host: str) -> str:
     """`url` with its host replaced by the already normalised `host`, so the connection goes to exactly that name."""
     parts = urllib.parse.urlsplit(url)
-    _, userinfo, _, port = _split(url)
+    _, _, port = _split(url)                                   # (raises for userinfo: nothing precedes the host in the result)
     shown = f"[{host}]" if ":" in host else host
-    return urllib.parse.urlunsplit((parts.scheme, f"{userinfo}{shown}{port}", parts.path, parts.query, parts.fragment))
+    return urllib.parse.urlunsplit((parts.scheme, f"{shown}{port}", parts.path, parts.query, parts.fragment))

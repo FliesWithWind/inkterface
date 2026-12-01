@@ -435,7 +435,7 @@ def dest(url, values=None, secret=()):
     ("{settings.addr}", {"addr": "https://home.example/api"}, (), "home.example"),
     ("{settings.addr}", {"addr": "https://home.example/api"}, ("addr",), "a host taken from its secret “addr” setting, which cannot be shown"),
     ("{settings.addr}", {}, (), "a host built from its “addr” setting, which is not set yet"),
-    ("https://user:{settings.key}@h.example/x", {"key": "p"}, ("key",), "h.example"),   # a secret in the path or userinfo is not the host
+    ("https://user:{settings.key}@h.example/x", {"key": "p"}, ("key",), "an address whose host cannot be used"),   # userinfo is refused
     ("https://api.example.com/{settings.host}", {"host": "evil.example"}, (), "api.example.com"),   # a placeholder after the host cannot move it
 ])
 def test_the_confirmation_names_the_real_host(url, values, secret, want):

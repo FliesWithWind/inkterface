@@ -54,10 +54,10 @@ def test_a_host_made_only_of_digits_and_dots_must_be_a_canonical_address():
 
 # ---- host_of_url / with_host ----------------------------------------------------------------------------------------------------
 @pytest.mark.parametrize("url, want", [
-    ("https://example.com/x", "example.com"), ("HTTPS://Example.COM:8443/x?y=1#z", "example.com"), ("https://user:pw@Example.com/x", "example.com"),
-    ("https://user:p%40ss@example.com:99/x", "example.com"), ("https://local%68ost:8443/x", "localhost"), ("https://[::1]:8443/x", "::1"),
+    ("https://example.com/x", "example.com"), ("HTTPS://Example.COM:8443/x?y=1#z", "example.com"),
+    ("https://local%68ost:8443/x", "localhost"), ("https://[::1]:8443/x", "::1"),
     ("https://[2001:DB8::1]/", "2001:db8::1"), ("https://example.com.:443/", "example.com"), ("https://b\u00fccher.example/", "xn--bcher-kva.example"),
-    ("https://a@b@example.com/", "example.com"), ("https://example.com", "example.com"),
+    ("https://example.com", "example.com"), ("https://example.com/a@b", "example.com"), ("https://example.com/?u=a@b", "example.com"),
 ])
 def test_the_host_of_an_address(url, want):
     assert host_of_url(url) == want
@@ -75,9 +75,27 @@ def test_an_address_without_a_usable_host_is_refused(url):
 
 def test_the_request_goes_to_the_normalised_host_and_nothing_else_changes():
     assert with_host("https://local%68ost:8443/a/b?c=%68#f", "localhost") == "https://localhost:8443/a/b?c=%68#f"
-    assert with_host("https://u:p@LOCAL%68OST/x", "localhost") == "https://u:p@localhost/x"
     assert with_host("https://[::1]:99/x", "::1") == "https://[::1]:99/x"
     assert with_host("https://b\u00fccher.example/x", "xn--bcher-kva.example") == "https://xn--bcher-kva.example/x"
+
+
+@pytest.mark.parametrize("url", [
+    "https://user@example.com/", "https://user:pw@example.com/", "https://a@b/", "https://a@b@example.com/", "https://a\\@b/", "https://a\\@example.com/",
+    "https://@example.com/", "https://:@example.com/", "https://example.com@evil.example/", "https://good.example\\@evil.example/",
+    "https://user:p%40ss@example.com:99/x", "https://u@[::1]:8443/", "https://user@local%68ost/", "https://%75ser@example.com/",
+])
+def test_an_address_with_userinfo_is_refused_in_every_form(url):
+    """Review of #15: with_host kept the userinfo, so the connection host was 'user@host' and not the pinned name."""
+    with pytest.raises(HostError, match="user name or password"):
+        host_of_url(url)
+    with pytest.raises(HostError):
+        with_host(url, "example.com")
+
+
+@pytest.mark.parametrize("url", ["https://example.com/a@b", "https://example.com/?u=a@b", "https://example.com/#a@b", "https://example.com:443/@"])
+def test_an_at_sign_after_the_host_is_not_userinfo(url):
+    assert host_of_url(url) == "example.com"
+    assert with_host(url, "example.com") == url.replace(":443", ":443")
 
 
 def test_the_message_never_contains_the_address():

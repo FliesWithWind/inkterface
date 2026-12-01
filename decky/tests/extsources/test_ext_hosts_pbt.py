@@ -31,13 +31,17 @@ def test_an_accepted_host_is_canonical_and_plain(raw):
 @given(HOSTS, st.sampled_from(["", ":443", ":8443"]), st.sampled_from(["", "u:p@"]), st.sampled_from(["/", "/a/b?c=d", ""]))
 def test_the_request_goes_to_the_host_that_was_pinned(raw, port, userinfo, path):
     url = f"https://{userinfo}{raw}{port}{path}"
+    if userinfo:
+        with pytest.raises(HostError):                                             # userinfo is refused, never carried into the request
+            host_of_url(url)
+        return
     try:
         pinned = host_of_url(url)
     except HostError:
         return
     target = with_host(url, pinned)
     assert host_of_url(target) == pinned                                           # the rebuilt address reads the same
-    connect = urllib.request.Request(target).host.rpartition("@")[2]               # what urllib would connect to (it refuses userinfo itself) ...
+    connect = urllib.request.Request(target).host                                  # what urllib would connect to (no userinfo: it is refused) ...
     if ":" in pinned:
         assert connect[1:connect.index("]")] == pinned
     else:
