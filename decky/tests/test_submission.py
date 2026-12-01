@@ -1,5 +1,6 @@
 """Public-release facts that must stay true: the author's copyright line, a prior-work disclosure limited to Valve's
 Inkterface and third-party libraries, a Kiro section that links `.kiro/`, a no-hardware path and the Halloween screen link."""
+import json
 import re
 from pathlib import Path
 
@@ -73,3 +74,30 @@ def test_sample_data_shows_made_up_games_only():
              ROOT / "docs" / "screen-format.md"]
     assert not [f.name for f in files if real.search(f.read_text(encoding="utf-8"))]
     assert '"name": "Crypt Crawler"' in (ROOT / "decky/screens/now-playing/sample-data.json").read_text(encoding="utf-8")
+
+
+def test_readme_says_it_is_maintained_with_kiro_crew_and_links_the_rules():
+    body = section("How it was built with Kiro")
+    para = next(line for line in body.splitlines() if line.startswith("**Maintained with Kiro Crew.**"))
+    assert "(docs/maintaining.md)" in para and "(.kiro/steering/maintainer.md)" in para
+    assert (ROOT / "docs" / "maintaining.md").is_file() and (ROOT / ".kiro" / "steering" / "maintainer.md").is_file()
+    assert "[maintaining.md](maintaining.md)" in (ROOT / "docs" / "README.md").read_text(encoding="utf-8")
+    assert "!" not in para  # calm: one plain paragraph
+
+
+def test_maintaining_doc_states_the_human_owned_steps_and_the_scheduled_watcher():
+    text = (ROOT / "docs" / "maintaining.md").read_text(encoding="utf-8")
+    for needle in ("Releases:", "signing key", "Hardware tests:", "final say", "on a schedule", "not a GitHub Action",
+                   "never reviews its own work", "acceptance"):
+        assert needle in text, needle
+
+
+def test_templates_say_a_kiro_crew_comment_follows_and_the_owner_decides():
+    gh = ROOT / ".github"
+    files = [gh / "pull_request_template.md", gh / "ISSUE_TEMPLATE" / "bug_report.md",
+             gh / "ISSUE_TEMPLATE" / "screen_package.md", gh / "ISSUE_TEMPLATE" / "kit-request.yml"]
+    for f in files:
+        text = f.read_text(encoding="utf-8")
+        assert "Kiro Crew" in text and "final say" in text, f.name
+    kit = json.loads((gh / "ISSUE_TEMPLATE" / "kit-request.yml").read_text(encoding="utf-8"))  # form must still parse
+    assert kit["labels"] == ["kit-request"] and kit["body"][0]["type"] == "markdown"

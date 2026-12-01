@@ -32,3 +32,5 @@ python -m inkterface_core.screens.emulate path/to/my-screen --out my-screen.png
 **Problem report** (leave empty when you are sharing a screen): what you did, what you saw, plugin version.
 
 Format: [docs/screen-format.md](../../docs/screen-format.md). Sharing and approval: [docs/screen-packages.md](../../docs/screen-packages.md).
+
+_A Kiro Crew triage comment will follow. The maintainer has the final say. See [docs/maintaining.md](../../docs/maintaining.md)._
