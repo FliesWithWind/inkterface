@@ -185,6 +185,11 @@ class PackageStore:
     def get(self, pid: str) -> PackageInfo:
         return self._load(pid)[0]
 
+    def installed_versions(self) -> dict[str, str]:
+        """{id: installed version} straight from the state file: includes packages that no longer load (list() skips those)."""
+        with self._lock:
+            return {k: v["version"] for k, v in self._entries.items() if v.get("version")}
+
     def list(self) -> list[PackageInfo]:
         """Built-ins and installed packages, sorted by id. Packages that fail to load are skipped (and logged)."""
         with self._lock:

@@ -85,10 +85,10 @@ class SourceManager:
         self._live: dict[str, tuple] = {}            # id -> signature of the source object in the registry
         self._objects: dict[str, ExtSource] = {}
         self._errors: dict[str, str] = {}            # id -> why it is enabled but not running
-        self._values, self._confirm = self._load_values()
+        self._values, self._confirm, self._secret_keys = self._load_values()
 
     # -- settings file ------------------------------------------------------------------------------------
-    def _load_values(self) -> tuple[dict[str, dict], dict[str, dict]]:
+    def _load_values(self) -> tuple[dict[str, dict], dict[str, dict], dict[str, list]]:
         f = self.root / SETTINGS_FILE
         try:
             doc = json.loads(f.read_text("utf-8"))
@@ -96,21 +96,24 @@ class SourceManager:
             if not isinstance(values, dict):
                 raise ValueError("'values' is not an object")
         except FileNotFoundError:
-            return {}, {}
+            return {}, {}, {}
         except (OSError, ValueError, KeyError, TypeError):   # the text is not logged: it may hold a secret
             log.error("%s unreadable; starting without saved source settings, old file kept as %s.bad", f, SETTINGS_FILE)
             try:
                 f.replace(f.with_name(SETTINGS_FILE + ".bad"))
             except OSError:
                 pass
-            return {}, {}
+            return {}, {}, {}
+        keys = doc.get("secret_keys")
+        keys = {k: [x for x in v if isinstance(x, str)] for k, v in keys.items() if isinstance(k, str) and isinstance(v, list)} if isinstance(keys, dict) else {}
         confirm = doc.get("confirm")
         confirm = {k: {"from": str(v.get("from", "")), "version": str(v.get("version", ""))} for k, v in confirm.items()
                    if isinstance(k, str) and ID_RE.fullmatch(k) and isinstance(v, dict)} if isinstance(confirm, dict) else {}
-        return {k: dict(v) for k, v in values.items() if isinstance(k, str) and ID_RE.fullmatch(k) and isinstance(v, dict)}, confirm
+        return {k: dict(v) for k, v in values.items() if isinstance(k, str) and ID_RE.fullmatch(k) and isinstance(v, dict)}, confirm, keys
 
     def _save_values(self) -> None:
-        _write_private(self.root / SETTINGS_FILE, {"schema": 1, "values": self._values, "confirm": self._confirm})
+        _write_private(self.root / SETTINGS_FILE, {"schema": 1, "values": self._values, "confirm": self._confirm,
+                                                  "secret_keys": self._secret_keys})
 
     def _effective(self, pkg: SourcePackage) -> dict:
         """Defaults overlaid with the saved values. A saved value that no longer fits the (upgraded) schema is ignored."""
@@ -228,15 +231,17 @@ class SourceManager:
         return sum(1 for i in self.store.list() if i.enabled and i.id not in self._confirm)
 
     def _secret_holders(self) -> dict[str, str]:
-        """{id: installed version} of the sources that have a secret value saved."""
+        """{id: installed version} of the installed sources that have a secret value saved.
+
+        Built from the stored values, not from the installed packages: one that no longer loads (a corrupt file, a stricter
+        validator in a later release) must not drop out, or its upgrade would send the saved secret to a new host unasked.
+        Which keys are secret was recorded when they were saved; with no record every non-empty saved value counts."""
+        installed = self.store.installed_versions()
         out = {}
-        for i in self.store.list():
-            try:
-                keys = load_source(i.path, i.id).secret_keys
-            except ScreenError:
-                continue
-            if any(self._values.get(i.id, {}).get(k) for k in keys):
-                out[i.id] = i.version
+        for pid, vals in self._values.items():
+            keys = self._secret_keys.get(pid)
+            if pid in installed and any(vals.get(k) for k in (keys if keys is not None else vals)):
+                out[pid] = installed[pid]
         return out
 
     def install(self, source) -> dict:
@@ -288,6 +293,7 @@ class SourceManager:
         if saved:
             keep = self._effective(pkg)
             self._values[pkg.id] = {k: v for k, v in saved.items() if k in keep and keep[k] == v}
+            self._secret_keys[pkg.id] = sorted(pkg.secret_keys)     # the new version's idea of which settings are secret
             self._save_values()
 
     def _check_confirmed(self, pid: str) -> None:
@@ -343,7 +349,7 @@ class SourceManager:
     def uninstall(self, pid: str) -> None:
         with self._lock:
             self.store.uninstall(pid)
-            if (self._values.pop(pid, None) is not None) | (self._confirm.pop(pid, None) is not None):
+            if (self._values.pop(pid, None) is not None) | (self._confirm.pop(pid, None) is not None) | (self._secret_keys.pop(pid, None) is not None):
                 self._save_values()
             self.sync()
 
@@ -366,6 +372,8 @@ class SourceManager:
                     raise PackageError(f"settings.{k}: must be text of at most {MAX_VALUE_CHARS} characters without control characters")
             mine = dict(self._values.get(pid, {}))
             secrets = set(pkg.secret_keys)
+            old_keys = self._secret_keys.get(pid)
+            self._secret_keys[pid] = sorted(secrets)
             for k, v in patch.items():
                 if k in secrets and v == "":
                     mine.pop(k, None)
@@ -380,6 +388,10 @@ class SourceManager:
                     self._values.pop(pid, None)
                 else:
                     self._values[pid] = old
+                if old_keys is None:
+                    self._secret_keys.pop(pid, None)
+                else:
+                    self._secret_keys[pid] = old_keys
                 raise
             self.sync()
             return self.view(info, pkg)

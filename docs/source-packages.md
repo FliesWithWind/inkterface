@@ -201,8 +201,8 @@ installed from a zip in Developer mode.
 | Runs author code | **no** | only after the user approved the exact sha256; re-hashed before every poll; a change revokes it |
 | Where its values go | `ext.<id>.<key>` only; built-in keys cannot be overwritten, keys are validated | same wrapper |
 | Network | https only (redirects included), 2 MiB, 15 s, through one injectable `fetch`; the address is never put in an error | **full network as the plugin user**, see below |
-| Secret settings | `0600` file, never in the snapshot or the API; an exact copy of the value (and its percent, form, JSON and base64 encodings, and the long pieces of an address: its path, query and path segments of 16 or more characters, so the token goes but a word like `calendar` stays) is removed from errors and warnings; fixed error texts never contain the address | same removal; the code itself receives them |
-| Upgrades | a new version of a source with a saved secret is off until the user confirms where it now sends it | new approval of the exact code |
+| Secret settings | `0600` file, never in the snapshot or the API; an exact copy of the value (and its percent, form, JSON and base64 encodings, and the token-like pieces of an address: its path and query, path segments of 16 or more characters or with a digit or mixed case, and the values of its query parameters, so a token goes but a word like `calendar` or `json` stays) is removed from errors and warnings; fixed error texts never contain the address | same removal; the code itself receives them |
+| Upgrades | a new version of a source with a saved secret is off until the user confirms where it now sends it; which sources hold a secret is read from the saved values, so one whose installed version no longer loads is still covered | new approval of the exact code |
 | Resources | one thread per source, 16 sources at most, 64 KiB output, backoff on failure | timeout 20 s, memory 512 MB, CPU, file size, no fork, few file descriptors, 1 MiB answer |
 
 ### What it does NOT do
