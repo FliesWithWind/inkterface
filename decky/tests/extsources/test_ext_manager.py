@@ -486,17 +486,30 @@ def test_the_record_of_which_settings_are_secret_is_saved_and_used(env):
     assert env.m._secret_holders() == {}
 
 
-def test_without_a_record_every_saved_value_counts_and_removed_packages_do_not(env):
+def test_a_settings_file_from_before_the_record_is_migrated_and_orphans_are_dropped(env):
     env.install("cal")
-    env.m.set_settings("cal", {"tz": "Asia/Tokyo"})
+    env.m.set_settings("cal", {"tz": "Asia/Tokyo", "url": SECRET})
     f = env.tmp / "sources" / "settings.json"
     doc = json.loads(f.read_text())
-    doc.pop("secret_keys")                                                        # a file from before the record existed
+    doc.pop("secret_keys")
+    doc.pop("pins")                                                               # a file from before the record and the pins existed
     doc["values"]["ghost"] = {"url": SECRET}                                      # saved values of a package that is not installed
     f.write_text(json.dumps(doc))
     m = SourceManager(env.tmp / "sources")
-    assert m._secret_holders() == {"cal": "1.0.0"}                                # careful: tz is counted, a prompt too many beats one too few
-    assert m._secret_keys == {}
+    assert m._secret_holders() == {"cal": "1.0.0"} and m._secret_keys == {"cal": ["url"]}
+    assert m._pins == {"cal": {"url": "cal.example"}}                              # pinned to where the installed version sends it
+    assert "ghost" not in m._values and "ghost" not in json.loads(f.read_text())["values"]
+
+
+def test_without_a_record_for_a_package_that_does_not_load_every_saved_value_counts(env):
+    env.install("cal")
+    env.m.set_settings("cal", {"tz": "Asia/Tokyo"})
+    (env.m.store.get("cal").path / "source.json").write_text("{")
+    f = env.tmp / "sources" / "settings.json"
+    doc = json.loads(f.read_text())
+    doc.pop("secret_keys")
+    f.write_text(json.dumps(doc))
+    assert SourceManager(env.tmp / "sources")._secret_holders() == {"cal": "1.0.0"}   # a prompt too many beats one too few
 
 
 def test_uninstall_forgets_the_secret_key_record(env):

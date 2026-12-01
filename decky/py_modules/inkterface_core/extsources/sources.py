@@ -108,14 +108,18 @@ class ExtSource(Source):
 
     max_backoff = 3600.0   # failed polls back off from `interval` up to an hour (built-in sources: 15 minutes)
 
-    def __init__(self, pkg: SourcePackage, settings: dict, *, now: Callable[[], dt.datetime] | None = None):
+    def __init__(self, pkg: SourcePackage, settings: dict, *, now: Callable[[], dt.datetime] | None = None,
+                 secret_keys=None):
+        """`secret_keys`: the settings to hide (default: the ones the manifest flags). The manager passes more: a value once stored as
+        secret stays secret, whatever a later version of the package says about the setting."""
         super().__init__()
         self.pkg, self.settings = pkg, settings
         self.name = PREFIX + pkg.id
         self.interval = float(pkg.interval)
         self.paths = tuple(f"{self.name}.{k}" for k in pkg.provides)
         self._now = now or (lambda: dt.datetime.now(dt.timezone.utc))
-        secrets = [settings[k] for k in pkg.secret_keys if isinstance(settings.get(k), str) and settings[k]]
+        secrets = [settings[k] for k in (pkg.secret_keys if secret_keys is None else secret_keys)
+                   if isinstance(settings.get(k), str) and settings[k]]
         self._secrets = sorted({f for s in secrets for f in secret_forms(s)}, key=len, reverse=True)
 
     def scrub(self, text: str) -> str:
@@ -169,8 +173,8 @@ class ExtSource(Source):
 
 
 class _Fetching(ExtSource):
-    def __init__(self, pkg, settings, *, fetch=https_fetch, timeout: float = DEFAULT_TIMEOUT_S, now=None):
-        super().__init__(pkg, settings, now=now)
+    def __init__(self, pkg, settings, *, fetch=https_fetch, timeout: float = DEFAULT_TIMEOUT_S, now=None, secret_keys=None):
+        super().__init__(pkg, settings, now=now, secret_keys=secret_keys)
         self._fetch, self._timeout = fetch, timeout
 
     def _get(self) -> bytes:
@@ -237,8 +241,8 @@ class CodeSource(ExtSource):
     revokes it) and returns the bytes to run, so what runs is what was approved."""
 
     def __init__(self, pkg, settings, *, code_for_run: Callable[[], tuple[bytes, object]], timeout: float = SOURCE_TIMEOUT_S,
-                 python: str | None = None, now=None):
-        super().__init__(pkg, settings, now=now)
+                 python: str | None = None, now=None, secret_keys=None):
+        super().__init__(pkg, settings, now=now, secret_keys=secret_keys)
         self._code_for_run, self._timeout, self._python = code_for_run, timeout, python
 
     def _collect(self) -> dict:
@@ -246,10 +250,10 @@ class CodeSource(ExtSource):
         return run_source(code, cwd, self.settings, self._now(), timeout=self._timeout, python=self._python)
 
 
-def build_source(pkg: SourcePackage, settings: dict, *, fetch=https_fetch, now=None, **code_kw) -> ExtSource:
+def build_source(pkg: SourcePackage, settings: dict, *, fetch=https_fetch, now=None, secret_keys=None, **code_kw) -> ExtSource:
     """The registry source for an installed package. `settings` are the resolved values, secrets included."""
     if pkg.kind == "http_json":
-        return HttpJsonSource(pkg, settings, fetch=fetch, now=now)
+        return HttpJsonSource(pkg, settings, fetch=fetch, now=now, secret_keys=secret_keys)
     if pkg.kind == "ical":
-        return IcalSource(pkg, settings, fetch=fetch, now=now)
-    return CodeSource(pkg, settings, now=now, **code_kw)
+        return IcalSource(pkg, settings, fetch=fetch, now=now, secret_keys=secret_keys)
+    return CodeSource(pkg, settings, now=now, secret_keys=secret_keys, **code_kw)
