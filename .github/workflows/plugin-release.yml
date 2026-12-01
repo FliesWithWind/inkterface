@@ -32,7 +32,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.14"
-      - run: pip install pytest==9.1.1 pyserial==3.5 cryptography==44.0.0
+      - run: pip install pytest==9.1.1 pyserial==3.5 cryptography==44.0.0 hypothesis==6.170.27
       - run: decky/scripts/vendor.sh # pinned, sha256-checked Pillow (not in git); tests and make_zip.py need it
       - name: Full pytest (protocol, emulator, OTA, firmware host tests)
         run: python -m pytest -q decky/tests

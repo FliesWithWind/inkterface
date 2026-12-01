@@ -3,7 +3,7 @@
   "hooks": [
     {
       "name": "pytest-on-python-edit",
-      "description": "Run the Python test suite (protocol, emulator, engine, plugin backend, OTA, firmware host tests, docs path check) after the agent edits Python under decky/. Needs decky/scripts/vendor.sh to have run once.",
+      "description": "Run the Python test suite (protocol, emulator, engine, plugin backend, OTA, firmware host tests, docs path check) after the agent edits Python under decky/. Needs decky/scripts/vendor.sh to have run once and `pip install pytest==9.1.1 hypothesis==6.170.27` (the property-based tests skip without hypothesis).",
       "trigger": "PostFileSave",
       "matcher": "decky/.*\\.py$",
       "action": {

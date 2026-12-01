@@ -142,7 +142,7 @@ Python 3.14, `git`, `g++` and Node. From a fresh clone:
 git clone https://github.com/FliesWithWind/inkterface.git && cd inkterface
 decky/scripts/vendor.sh                      # fetches the pinned, sha256-checked Pillow (not in git)
 (cd decky/py_modules && python3 -m inkterface_core.screens.emulate --all ../screens --out out/)   # PNG of each built-in live screen
-python3 -m venv .venv && .venv/bin/pip install -q pytest && .venv/bin/python -m pytest decky/tests -q   # protocol, diff, screens, OTA, firmware host tests
+python3 -m venv .venv && .venv/bin/pip install -q pytest==9.1.1 hypothesis==6.170.27 && .venv/bin/python -m pytest decky/tests -q   # protocol, diff, screens, OTA, firmware host tests
 (cd decky && npx pnpm@9 install --frozen-lockfile && npx pnpm@9 typecheck && npx pnpm@9 test)    # plugin UI
 ```
 

@@ -7,16 +7,19 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
-from cryptography import x509
-from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import ec
-from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
-from inkterface_core import tls
-from inkterface_core.ota import github
-from inkterface_core.ota.errors import NetworkError
-from inkterface_core.packages import PackageError, urllib_fetch as pkg_fetch
-from inkterface_core.sources.netfetch import FetchError, urllib_fetch as src_fetch
+pytest.importorskip("cryptography")  # test-only: makes the throwaway CA; a bare `pip install pytest` still collects
+
+from cryptography import x509  # noqa: E402
+from cryptography.hazmat.primitives import hashes, serialization  # noqa: E402
+from cryptography.hazmat.primitives.asymmetric import ec  # noqa: E402
+from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID  # noqa: E402
+
+from inkterface_core import tls  # noqa: E402
+from inkterface_core.ota import github  # noqa: E402
+from inkterface_core.ota.errors import NetworkError  # noqa: E402
+from inkterface_core.packages import PackageError, urllib_fetch as pkg_fetch  # noqa: E402
+from inkterface_core.sources.netfetch import FetchError, urllib_fetch as src_fetch  # noqa: E402
 
 NOW = datetime.datetime.now(datetime.timezone.utc)
 

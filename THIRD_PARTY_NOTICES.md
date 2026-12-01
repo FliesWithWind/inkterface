@@ -5,7 +5,7 @@ linked with a **release artifact**: the plugin zip (`inkterface-plugin-<version>
 (`inkterface-ee05-<version>.bin`). Each component keeps its own licence. Versions are the ones the release build
 resolves; `decky/vendor-requirements.txt`, `decky/pnpm-lock.yaml` and `firmware/platformio.ini` are the sources of truth.
 
-Build-time and test-only tools (pytest, pyserial, cryptography, vitest, rollup, PlatformIO and so on) are not shipped and
+Build-time and test-only tools (pytest, Hypothesis (MPL-2.0), pyserial, cryptography, vitest, rollup, PlatformIO and so on) are not shipped and
 are not listed.
 
 ## Copyleft summary

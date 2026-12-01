@@ -105,6 +105,8 @@ are not recorded in this repository. Requirement numbers refer to `requirements.
   - [x] 9.4 File-size cap, docs path check, licence and third-party notice tests
     - _Requirements: 9.5, 9.6_
   - [x] 9.5 Documentation, `CHANGELOG.md` and `THIRD_PARTY_NOTICES.md`
+  - [x] 9.6 Property-based tests for the protocol, the diff and signature checks (Hypothesis, pinned, derandomized in CI): `decky/tests/test_pbt_proto.py`, `test_pbt_diff.py`, `test_pbt_signatures.py`
+    - _Requirements: 1.5, 1.7, 2.2, 2.3, 8.2_
 
 - [x] 10. Hardware verification on a real Steam Machine (Requirement 10)
   Verified on a Steam Machine by the maintainer, 2026-11-12 (8/8 section 12 criteria).
