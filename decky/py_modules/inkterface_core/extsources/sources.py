@@ -36,6 +36,12 @@ REDACTED = "***"
 MIN_PIECE = 16   # shortest path segment / query of a secret address that is removed on its own
 
 
+def _token_like(piece: str, floor: int) -> bool:
+    """A piece of an address that is probably a token and not a word: long, or with a digit, or in mixed case."""
+    return len(piece) >= MIN_PIECE or (len(piece) >= floor and any(c.isdigit() for c in piece)) or (
+        len(piece) >= 8 and piece != piece.lower() and piece != piece.upper())
+
+
 def secret_forms(secret: str) -> list[str]:
     """The ways a library or a server is likely to echo `secret`: as is, percent-encoded (two ways), form-encoded, JSON-escaped,
     base64 (standard and URL-safe), and, when it is an address, its path, query and long path segments (the token part).
@@ -51,8 +57,12 @@ def secret_forms(secret: str) -> list[str]:
         except ValueError:
             u = None
         if u is not None:
-            # the token part of an address, but not ordinary words of it ("calendar", "ical"): only long pieces
-            forms |= {p for p in (u.path, u.query, u.password, *u.path.split("/")) if p and len(p) >= MIN_PIECE}
+            # the token part of an address, but not ordinary words of it ("calendar", "ical", "json"): long pieces, short ones
+            # that look like tokens (a digit, or mixed case), and every query VALUE that is not a short word
+            pieces = [u.path, u.query, u.password, *u.path.split("/")]
+            values = [v for _, v in urllib.parse.parse_qsl(u.query, keep_blank_values=False)]
+            forms |= {p for p in pieces if p and _token_like(p, 6)}
+            forms |= {x for v in values for x in (v, urllib.parse.quote(v, safe="")) if len(v) >= 6 or _token_like(v, 4)}
     return sorted((f for f in forms if f), key=len, reverse=True)
 
 

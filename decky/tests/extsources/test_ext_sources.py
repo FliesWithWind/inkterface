@@ -404,3 +404,31 @@ def test_only_pieces_of_a_secret_address_that_are_long_enough_are_removed_on_the
     forms = secret_forms("https://h.example/calendar/ical/abcdefghijklmnop/basic.ics")
     assert "calendar" not in forms and "ical" not in forms and "basic.ics" not in forms
     assert "abcdefghijklmnop" in forms and MIN_PIECE == 16
+
+
+# ---- issue #10: bare tokens of a secret address ---------------------------------------------------------------------------------
+def scrubbed(tmp_path, secret, echo):
+    over = {"url": "{settings.url}", "settings": [{"key": "url", "type": "string", "default": "", "secret": True}]}
+    s = make(tmp_path, values={"url": secret}, fetch=FakeFetch(fetch_error(echo)), **over)
+    with pytest.raises(SourceError) as e:
+        s.poll()
+    return str(e.value)
+
+
+@pytest.mark.parametrize("echo", ["rejected key Tk9f8e7d", "rejected key Tk9f8e7d%2Bx", "bad value 'abcdefgh'", "api said: Tk9f8e7d."])
+def test_a_query_value_of_a_secret_address_echoed_alone_is_removed(tmp_path, echo):
+    out = scrubbed(tmp_path, "https://api.example/v1/events?key=Tk9f8e7d&format=json&q=abcdefgh", echo)
+    assert "Tk9f8e7d" not in out and "abcdefgh" not in out
+
+
+def test_ordinary_query_words_and_path_words_stay(tmp_path):
+    out = scrubbed(tmp_path, "https://api.example/v1/events?key=Tk9f8e7d&format=json", "events failed for format json on v1")
+    assert out == "events failed for format json on v1"
+
+
+@pytest.mark.parametrize("echo, gone", [("no such token abc123xyz", "abc123xyz"), ("no such token AbCdEfGhi", "AbCdEfGhi")])
+def test_a_short_bare_path_token_is_removed_alone(tmp_path, echo, gone):
+    secret = f"https://h.example/cal/{gone}"
+    out = scrubbed(tmp_path, secret, echo)
+    assert gone not in out and "no such token" in out
+    assert "cal" in scrubbed(tmp_path, secret, "cal feed down")
