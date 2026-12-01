@@ -1,4 +1,4 @@
-import { CatalogEntry, FirmwareStatus, ScreenInfo, Settings, Status } from "../src/api";
+import { CatalogEntry, FirmwareStatus, ScreenInfo, Settings, SourceInfo, Status } from "../src/api";
 import { __mock } from "./mocks/decky-api";
 
 export const status = (o: Partial<Status> = {}): Status => ({
@@ -11,7 +11,7 @@ export const status = (o: Partial<Status> = {}): Status => ({
 export const screen = (id: string, o: Partial<ScreenInfo> = {}): ScreenInfo => ({
   id, name: id[0].toUpperCase() + id.slice(1), version: "1.0.0", author: "Inkterface", description: "", builtin: true, enabled: true,
   has_code: false, code_sha256: null, approved: true, needs_approval: false, has_active: true, has_idle: false, refresh_s: 1,
-  settings_schema: [], settings: {}, current: false, pinned: false, in_rotation: false, in_idle: false, ...o,
+  settings_schema: [], settings: {}, current: false, pinned: false, in_rotation: false, in_idle: false, requires_sources: [], missing_sources: [], ...o,
 });
 
 export const settings = (o: Partial<Settings> = {}): Settings => ({
@@ -41,6 +41,12 @@ export const installing = (state: FirmwareStatus["install"]["state"], o: Partial
   state, version: "1.2.0", done: 0, total: 1000, percent: 0, message: null, error: null, cancellable: true, rollback_pending: false, ...o,
 });
 
+export const source = (id: string, o: Partial<SourceInfo> = {}): SourceInfo => ({
+  id, name: id[0].toUpperCase() + id.slice(1), version: "1.0.0", author: "Ada", description: "", enabled: true, has_code: false, code_sha256: null,
+  approved: true, needs_approval: false, kind: "ical", interval: 900, provides: ["events"], settings_schema: [], settings: {}, missing_settings: [],
+  error: null, warning: null, ...o,
+});
+
 export const PNG = "data:image/png;base64,iVBORw0KGgo=";
 export const OK = { ok: true };
 
@@ -51,6 +57,7 @@ export function backend(o: { status?: Partial<Status>; screens?: ScreenInfo[]; s
   __mock.on("list_screens", () => screens);
   __mock.on("get_settings", () => settings(o.settings));
   __mock.on("get_firmware_status", () => firmware(o.firmware));
+  __mock.on("list_sources", () => []);
   __mock.on("check_firmware", () => firmware(o.firmware));
   __mock.on("install_firmware", () => OK);
   __mock.on("cancel_firmware_install", () => OK);

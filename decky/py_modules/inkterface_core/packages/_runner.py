@@ -1,14 +1,17 @@
-"""Child process for code-tier screens: `python -I _runner.py`. Standard library only, no relative imports.
+"""Child process for code-tier screens and data sources: `python -I _runner.py`. Standard library only, no relative imports.
 
 Reads ONE JSON request on stdin, writes ONE JSON response on stdout:
 
-    request  {"code": str, "path": str, "size": [w, h], "data": {...}, "settings": {...},
+    screen   {"code": str, "path": str, "size": [w, h], "data": {...}, "settings": {...},
               "sys_path": [str], "limits": {"memory_mb": int, "cpu_s": int, "fsize_mb": int}}
-    response {"ok": true, "png": "<base64>"}  or  {"ok": false, "error": "<text>"}
+             -> {"ok": true, "png": "<base64>"}  or  {"ok": false, "error": "<text>"}
+    source   the same with "mode": "poll", "now": "<ISO 8601, aware>" instead of size / data
+             -> {"ok": true, "data": {...}}  or  {"ok": false, "error": "<text>"}
 
-`print()` from screen.py goes to stderr. The limits are a guardrail against buggy screens, NOT a sandbox.
+`print()` from screen.py / source.py goes to stderr. The limits are a guardrail against buggy code, NOT a sandbox.
 """
 import base64
+import datetime
 import io
 import json
 import sys
@@ -33,6 +36,22 @@ def apply_limits(limits: dict) -> None:
             resource.setrlimit(getattr(resource, name), (value, value))
         except (AttributeError, ValueError, OSError):
             pass  # best effort: e.g. RLIMIT_AS is not enforced on macOS
+
+
+def poll_request(req: dict) -> dict:
+    try:
+        sys.path.extend(req["sys_path"])
+        ns = {"__name__": "source", "__file__": req["path"]}
+        exec(compile(req["code"], req["path"], "exec"), ns)
+        poll = ns.get("poll")
+        if not callable(poll):
+            return {"ok": False, "error": "source.py defines no poll(settings, now)"}
+        out = poll(req["settings"], datetime.datetime.fromisoformat(req["now"]))
+        if not isinstance(out, dict):
+            return {"ok": False, "error": f"poll() must return a dict, got {type(out).__name__}"}
+        return {"ok": True, "data": json.loads(json.dumps(out, allow_nan=False))}   # JSON only: anything else is an error
+    except BaseException as e:  # noqa: BLE001 - includes SystemExit: the parent always gets an answer
+        return {"ok": False, "error": f"{type(e).__name__}: {e}"[:300]}
 
 
 def render_request(req: dict) -> dict:
@@ -60,7 +79,7 @@ def main() -> None:
     out = sys.stdout
     sys.stdout = sys.stderr    # stray print() must not corrupt the response
     apply_limits(req["limits"])
-    out.write(json.dumps(render_request(req)))
+    out.write(json.dumps(poll_request(req) if req.get("mode") == "poll" else render_request(req)))
     out.flush()
 
 

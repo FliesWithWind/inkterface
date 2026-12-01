@@ -14,6 +14,7 @@ decky/                          Decky plugin
     usb_link.py serialport.py     panel discovery (VID 303a) and raw serial
     engine/                       settings, scheduler, render -> diff -> send loop
     screens/ sources/             screen schema and renderer, host data sources
+    extsources/                   data source packages (source.json, iCal and JSON readers, approval, secrets)
     packages/ catalog/            zip import and approval, signed Screen Store client
     idle/                         compile idle layouts and upload them to the panel
     ota/                          signature check, manifest, GitHub release lookup, USB streaming

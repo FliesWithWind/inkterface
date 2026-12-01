@@ -14,6 +14,7 @@ Release notes: [CHANGELOG.md](../CHANGELOG.md). Security: [SECURITY.md](../SECUR
 | [screen-format.md](screen-format.md) | `screen.json` reference, widgets, settings, idle section, emulator usage |
 | [screen-packages.md](screen-packages.md) | Write, test, package, share and install community screens; approval and security model |
 | [screen-catalog.md](screen-catalog.md) | The Screen Store: community screen repo, signed index, trust model, plugin callables, maintainer setup |
+| [source-packages.md](source-packages.md) | Data source packages: feed screens with a calendar feed, a web API or your own Python (`ext.<id>.*`); secrets, approval, security model and its limits |
 | [data-sources.md](data-sources.md) | Data you can bind to (time, system, Steam, weather) and how sources behave |
 | [plugin-ui.md](plugin-ui.md) | Decky plugin backend callables, events and every UI page |
 | [ota.md](ota.md) | Signed firmware updates over USB: flow, trust model, maintainer runbook, rollback |

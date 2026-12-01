@@ -1,0 +1,230 @@
+"""SourceManager: install, enable, settings with secrets, and keeping the running registry in step."""
+import hashlib
+import json
+import logging
+import os
+import stat
+
+import pytest
+from extlib import GOOD_POLL, NOW, FakeFetch, ics, source_doc, source_zip
+
+from inkterface_core.extsources import SourceManager
+from inkterface_core.packages import PackageError
+from inkterface_core.sources import Registry
+
+SECRET = "https://cal.example/private/basic-9f8e7d6c.ics"
+ICS = ics("UID:1\nSUMMARY:Standup\nDTSTART:20261202T093000Z\nDTEND:20261202T100000Z")
+
+
+class Env:
+    def __init__(self, tmp_path):
+        self.tmp = tmp_path
+        self.fetch = FakeFetch(ICS)
+        self.m = SourceManager(tmp_path / "sources", fetch=self.fetch, now=lambda: NOW, code_timeout=10.0)
+        self.reg = Registry([])
+        self.m.attach(self.reg)
+
+    def install(self, pid="cal", kind="ical", **kw):
+        p = self.tmp / f"{pid}.zip"
+        p.write_bytes(source_zip(pid, kind=kind, **kw))
+        return self.m.install(p)
+
+    def snap(self):
+        self.reg.poll_due(force=True)
+        return self.reg.snapshot()
+
+
+@pytest.fixture
+def env(tmp_path):
+    return Env(tmp_path)
+
+
+# ---- install ------------------------------------------------------------------------------------------------------------
+def test_a_declarative_source_is_enabled_on_install_and_feeds_the_registry(env):
+    v = env.install()
+    assert (v["enabled"], v["needs_approval"], v["kind"], v["interval"]) == (True, False, "ical", 900)
+    assert v["missing_settings"] == ["url"] and v["settings_schema"][0]["secret"] is True and "default" not in v["settings_schema"][0]
+    env.m.set_settings("cal", {"url": SECRET})
+    assert env.snap()["ext.cal.next_title"] == "Standup"
+    assert env.fetch.urls == [SECRET]
+
+
+def test_a_code_source_is_installed_off_until_approved(env):
+    v = env.install("code-src", kind="code")
+    assert (v["enabled"], v["needs_approval"], v["has_code"]) == (False, True, True)
+    assert "ext.code-src" not in env.snap()["_meta"]["sources"]
+    sha = hashlib.sha256(GOOD_POLL.encode()).hexdigest()
+    with pytest.raises(PackageError, match="sha256 mismatch"):
+        env.m.approve("code-src", "1.0.0", "0" * 64)
+    v = env.m.approve("code-src", "1.0.0", sha)
+    assert v["enabled"] and env.snap()["ext.code-src.greeting"] == "hi"
+
+
+def test_ids_may_not_repeat_and_upgrades_must_be_newer(env):
+    env.install()
+    with pytest.raises(PackageError, match="not newer"):
+        env.install()
+    assert env.install(version="1.1.0")["version"] == "1.1.0"
+
+
+def test_a_corrupt_package_on_disk_shows_an_error_instead_of_crashing_the_list(env):
+    env.install()
+    path = env.m.store.get("cal").path
+    (path / "source.json").write_text("{")
+    assert env.m.list() == []                       # the store skips what it cannot load; nothing raises
+    env.m.sync()
+    assert "ext.cal" not in env.reg.snapshot()["_meta"]["sources"]
+
+
+# ---- enable / disable / uninstall: the registry follows -------------------------------------------------------------------------
+def test_disable_enable_and_uninstall_change_the_registry_without_touching_other_sources(env):
+    env.install("cal-a")
+    env.install("cal-b")
+    for pid in ("cal-a", "cal-b"):
+        env.m.set_settings(pid, {"url": SECRET + pid})
+    env.snap()
+    other = env.m._objects["cal-b"]
+    env.m.set_enabled("cal-a", False)
+    snap = env.reg.snapshot()
+    assert "ext.cal-a" not in snap["_meta"]["sources"] and snap["ext.cal-b.next_title"] == "Standup"
+    assert env.m._objects["cal-b"] is other                         # untouched: same object, same history
+    env.m.set_enabled("cal-a", True)
+    assert env.snap()["ext.cal-a.next_title"] == "Standup"
+    env.m.uninstall("cal-a")
+    assert "ext.cal-a" not in env.reg.snapshot()["_meta"]["sources"] and [v["id"] for v in env.m.list()] == ["cal-b"]
+
+
+def test_changing_a_setting_restarts_only_that_source(env):
+    env.install("cal-a")
+    env.install("cal-b")
+    env.m.set_settings("cal-a", {"url": SECRET})
+    b = env.m._objects["cal-b"]
+    a = env.m._objects["cal-a"]
+    env.m.set_settings("cal-a", {"tz": "Asia/Tokyo"})
+    assert env.m._objects["cal-b"] is b and env.m._objects["cal-a"] is not a
+
+
+def test_attach_to_a_new_registry_brings_every_enabled_source_along(env):
+    env.install()
+    env.install("code-src", kind="code")                 # not approved: stays out
+    new = Registry([])
+    env.m.attach(new)
+    assert [s.source.name for s in new._slots] == ["ext.cal"]
+
+
+def test_at_most_sixteen_sources_run(env):
+    for i in range(16):
+        env.install(f"s{i:02d}")
+    assert len(env.m._live) == 16
+    v = env.install("s16")
+    assert "at most 16" in v["error"] and v["enabled"] is True and "ext.s16" not in env.reg.snapshot()["_meta"]["sources"]
+    env.m.set_enabled("s00", False)                      # frees a place: the one that did not start now runs
+    assert "ext.s16" in {x.source.name for x in env.reg._slots}
+    assert env.m.list()[-1]["id"] == "s16" and env.m.list()[-1]["error"] is None
+    with pytest.raises(PackageError, match="at most 16"):
+        env.m.set_enabled("s00", True)
+
+
+# ---- settings and secrets ------------------------------------------------------------------------------------------------------
+def test_secret_values_are_masked_in_every_view_and_stored_with_mode_0600(env, caplog):
+    caplog.set_level(logging.DEBUG)
+    env.install()
+    out = env.m.set_settings("cal", {"url": SECRET, "tz": "Europe/Berlin"})
+    assert out["settings"] == {"url": "set", "tz": "Europe/Berlin"}
+    dump = json.dumps(env.m.list()) + json.dumps(out) + json.dumps(env.snap(), default=str) + caplog.text
+    assert SECRET not in dump
+    f = env.tmp / "sources" / "settings.json"
+    assert stat.S_IMODE(f.stat().st_mode) == 0o600 and SECRET in f.read_text()    # the one place it lives
+    assert not any(SECRET in p.read_text() for p in (env.tmp / "sources").rglob("*.json") if p != f)
+
+
+def test_a_secret_set_to_empty_is_deleted_and_the_source_goes_back_to_unconfigured(env):
+    env.install()
+    env.m.set_settings("cal", {"url": SECRET})
+    out = env.m.set_settings("cal", {"url": ""})
+    assert out["settings"]["url"] == "unset" and out["missing_settings"] == ["url"]
+    assert "url" not in json.loads((env.tmp / "sources" / "settings.json").read_text())["values"]["cal"]
+    env.snap()
+    assert "not configured" in env.m.list()[0]["warning"]
+
+
+@pytest.mark.parametrize("patch, needle", [
+    ({"nope": 1}, "unknown setting"), ({"tz": 5}, "must be string"), ({"url": True}, "must be string"), ({}, "non-empty"), ("x", "non-empty"),
+    ({"tz": "a" * 2001}, "at most 2000"), ({"tz": "a\nb"}, "control characters")])
+def test_invalid_settings_are_refused_without_echoing_values(env, patch, needle):
+    env.install()
+    with pytest.raises(PackageError, match=needle) as e:
+        env.m.set_settings("cal", patch)
+    assert "aaaa" not in str(e.value)
+    assert not (env.tmp / "sources" / "settings.json").exists()       # nothing was saved
+
+
+def test_settings_survive_a_restart_and_uninstall_deletes_them(env):
+    env.install()
+    env.m.set_settings("cal", {"url": SECRET, "tz": "Asia/Tokyo"})
+    again = SourceManager(env.tmp / "sources", fetch=env.fetch, now=lambda: NOW)
+    assert again.list()[0]["settings"] == {"url": "set", "tz": "Asia/Tokyo"}
+    env.m.uninstall("cal")
+    assert "cal" not in json.loads((env.tmp / "sources" / "settings.json").read_text())["values"]
+    assert SECRET not in (env.tmp / "sources" / "settings.json").read_text()
+
+
+def test_unreadable_settings_file_is_set_aside_without_logging_its_content(env, caplog):
+    (env.tmp / "sources" / "settings.json").write_text('{"values": ' + json.dumps(SECRET))
+    with caplog.at_level(logging.DEBUG):
+        m = SourceManager(env.tmp / "sources")
+    assert m._values == {} and (env.tmp / "sources" / "settings.json.bad").exists() and SECRET not in caplog.text
+
+
+def test_saved_values_that_no_longer_fit_an_upgraded_manifest_are_dropped(env):
+    env.install()
+    env.m.set_settings("cal", {"url": SECRET, "tz": "Asia/Tokyo"})
+    doc = source_doc("cal", "ical", version="1.1.0", settings=[{"key": "url", "type": "string", "default": "", "secret": True},
+                                                                  {"key": "tz", "type": "enum", "values": ["UTC", "Europe/Berlin"], "default": "UTC"}])
+    p = env.tmp / "up.zip"
+    p.write_bytes(source_zip("cal", doc=doc))
+    v = env.m.install(p)
+    assert v["settings"] == {"url": "set", "tz": "UTC"}      # the secret fits and stays; Asia/Tokyo is no longer a choice
+
+
+def test_a_hand_edited_settings_file_cannot_break_the_source(env):
+    env.install()
+    f = env.tmp / "sources" / "settings.json"
+    f.write_text(json.dumps({"schema": 1, "values": {"cal": {"tz": 5, "gone": 1, "url": SECRET}}, "x": 1}))
+    m = SourceManager(env.tmp / "sources", fetch=env.fetch, now=lambda: NOW)
+    assert m.list()[0]["settings"] == {"url": "set", "tz": ""}
+
+
+# ---- health and what screens ask --------------------------------------------------------------------------------------------------
+def test_errors_and_warnings_of_the_running_source_show_in_the_list(env):
+    env.install()
+    env.m.set_settings("cal", {"url": SECRET})
+    env.fetch.replies = [__import__("extlib").fetch_error(f"cannot reach {SECRET}")]
+    env.snap()
+    row = env.m.list()[0]
+    assert "cannot reach ***" in row["error"] and SECRET not in json.dumps(row)
+
+
+def test_missing_for_names_the_reason(env):
+    env.install()
+    env.install("code-src", kind="code")
+    env.m.set_enabled("cal", False)
+    assert env.m.missing_for(["cal", "code-src", "nope"]) == [
+        {"id": "cal", "reason": "disabled"}, {"id": "code-src", "reason": "needs approval"}, {"id": "nope", "reason": "not installed"}]
+    env.m.set_enabled("cal", True)
+    assert env.m.missing_for(["cal"]) == []
+
+
+def test_import_from_a_missing_file_or_http_link_is_refused(env):
+    with pytest.raises(PackageError):
+        env.m.install(str(env.tmp / "nope.zip"))
+    with pytest.raises(PackageError, match="only https"):
+        env.m.install("http://example.com/x.zip")
+
+
+def test_state_file_permissions_do_not_leak_into_other_files(env):
+    env.install()
+    env.m.set_settings("cal", {"url": SECRET})
+    leftovers = [p.name for p in (env.tmp / "sources").iterdir() if p.name.startswith(".settings-")]
+    assert leftovers == []
+    assert os.path.exists(env.tmp / "sources" / "state.json")

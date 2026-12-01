@@ -1,0 +1,223 @@
+{
+  "schema": 1,
+  "id": "calendar-screen",
+  "name": "Calendar",
+  "version": "1.0.0",
+  "author": "Inkterface contributors",
+  "description": "Example screen: the next four events of a calendar. Needs the iCal Calendar data source (ical-calendar).",
+  "requires_sources": [
+    "ical-calendar"
+  ],
+  "active": {
+    "refresh_s": 30,
+    "widgets": [
+      {
+        "type": "text",
+        "x": 0,
+        "y": 0,
+        "w": 648,
+        "h": 56,
+        "text": " Next up",
+        "font": "bold-32",
+        "valign": "middle",
+        "invert": true
+      },
+      {
+        "type": "clock",
+        "x": 400,
+        "y": 0,
+        "w": 232,
+        "h": 56,
+        "format": "%a %d %b",
+        "font": "regular-24",
+        "align": "right",
+        "valign": "middle",
+        "invert": true
+      },
+      {
+        "type": "text",
+        "x": 16,
+        "y": 68,
+        "w": 170,
+        "h": 28,
+        "text": "{ext.ical-calendar.events[0].day}",
+        "font": "regular-20"
+      },
+      {
+        "type": "text",
+        "x": 16,
+        "y": 98,
+        "w": 170,
+        "h": 46,
+        "text": "{ext.ical-calendar.events[0].time}",
+        "font": "bold-32"
+      },
+      {
+        "type": "text",
+        "x": 200,
+        "y": 68,
+        "w": 432,
+        "h": 44,
+        "text": "{ext.ical-calendar.events[0].title}",
+        "font": "bold-28",
+        "valign": "middle"
+      },
+      {
+        "type": "text",
+        "x": 200,
+        "y": 114,
+        "w": 432,
+        "h": 30,
+        "text": "{ext.ical-calendar.events[0].location}",
+        "font": "regular-20"
+      },
+      {
+        "type": "text",
+        "x": 16,
+        "y": 158,
+        "w": 616,
+        "h": 2,
+        "text": "",
+        "invert": true
+      },
+      {
+        "type": "text",
+        "x": 16,
+        "y": 168,
+        "w": 170,
+        "h": 28,
+        "text": "{ext.ical-calendar.events[1].day}",
+        "font": "regular-20"
+      },
+      {
+        "type": "text",
+        "x": 16,
+        "y": 198,
+        "w": 170,
+        "h": 46,
+        "text": "{ext.ical-calendar.events[1].time}",
+        "font": "bold-32"
+      },
+      {
+        "type": "text",
+        "x": 200,
+        "y": 168,
+        "w": 432,
+        "h": 44,
+        "text": "{ext.ical-calendar.events[1].title}",
+        "font": "bold-28",
+        "valign": "middle"
+      },
+      {
+        "type": "text",
+        "x": 200,
+        "y": 214,
+        "w": 432,
+        "h": 30,
+        "text": "{ext.ical-calendar.events[1].location}",
+        "font": "regular-20"
+      },
+      {
+        "type": "text",
+        "x": 16,
+        "y": 258,
+        "w": 616,
+        "h": 2,
+        "text": "",
+        "invert": true
+      },
+      {
+        "type": "text",
+        "x": 16,
+        "y": 268,
+        "w": 170,
+        "h": 28,
+        "text": "{ext.ical-calendar.events[2].day}",
+        "font": "regular-20"
+      },
+      {
+        "type": "text",
+        "x": 16,
+        "y": 298,
+        "w": 170,
+        "h": 46,
+        "text": "{ext.ical-calendar.events[2].time}",
+        "font": "bold-32"
+      },
+      {
+        "type": "text",
+        "x": 200,
+        "y": 268,
+        "w": 432,
+        "h": 44,
+        "text": "{ext.ical-calendar.events[2].title}",
+        "font": "bold-28",
+        "valign": "middle"
+      },
+      {
+        "type": "text",
+        "x": 200,
+        "y": 314,
+        "w": 432,
+        "h": 30,
+        "text": "{ext.ical-calendar.events[2].location}",
+        "font": "regular-20"
+      },
+      {
+        "type": "text",
+        "x": 16,
+        "y": 358,
+        "w": 616,
+        "h": 2,
+        "text": "",
+        "invert": true
+      },
+      {
+        "type": "text",
+        "x": 16,
+        "y": 368,
+        "w": 170,
+        "h": 28,
+        "text": "{ext.ical-calendar.events[3].day}",
+        "font": "regular-20"
+      },
+      {
+        "type": "text",
+        "x": 16,
+        "y": 398,
+        "w": 170,
+        "h": 46,
+        "text": "{ext.ical-calendar.events[3].time}",
+        "font": "bold-32"
+      },
+      {
+        "type": "text",
+        "x": 200,
+        "y": 368,
+        "w": 432,
+        "h": 44,
+        "text": "{ext.ical-calendar.events[3].title}",
+        "font": "bold-28",
+        "valign": "middle"
+      },
+      {
+        "type": "text",
+        "x": 200,
+        "y": 414,
+        "w": 432,
+        "h": 30,
+        "text": "{ext.ical-calendar.events[3].location}",
+        "font": "regular-20"
+      },
+      {
+        "type": "text",
+        "x": 16,
+        "y": 458,
+        "w": 616,
+        "h": 2,
+        "text": "",
+        "invert": true
+      }
+    ]
+  }
+}

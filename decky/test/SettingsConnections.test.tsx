@@ -21,7 +21,7 @@ describe("Settings Connections layout", () => {
     const c = await section("Connections");
     for (const name of ["Panel Wi-Fi", "Steam", "Weather"]) expect(c.getByRole("region", { name })).toBeInTheDocument();
     const order = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
-    expect(order).toEqual(["Connections", "Behaviour", "Developer", "Screen catalog", "Data and uninstall"]);
+    expect(order).toEqual(["Connections", "Data sources", "Behaviour", "Developer", "Screen catalog", "Data and uninstall"]);
   });
 
   it("backend down: loading, then an error with a retry that recovers", async () => {

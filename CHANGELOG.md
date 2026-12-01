@@ -6,7 +6,19 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Data source packages.** Users can add their own data to screens: a folder or zip with a `source.json` that publishes values as `ext.<id>.*` in the data snapshot
+  (never over a built-in key). Declarative kinds need no code: `http_json` (URL template from settings, a small JSONPath subset for `fields`) and `ical` (a built-in parser for
+  calendar feeds such as the secret iCal address of a Google Calendar: time zones, all-day events, `RRULE` daily to yearly with `COUNT`/`UNTIL`/`EXDATE`/overrides). A `code`
+  source (`source.py`, `poll(settings, now)`) is installed disabled until the user approves its sha256, is re-hashed before every poll and runs in the same guarded child process as
+  `screen.py` (not a sandbox, documented). Settings can be marked `secret`: stored 0600, never returned, logged or put in an error. Screens declare `requires_sources` and the plugin says which
+  one is missing; the emulator takes `--source-data <id>=<file>`; `python -m inkterface_core.extsources` tries a source with a local answer. Settings has a Data sources list. Examples:
+  `decky/examples/ical-calendar`, `calendar-screen` and `hello-code-source`. See [docs/source-packages.md](docs/source-packages.md). Screen Store support for sources is a follow-up.
+
 ### Changed
+
+- `PackageStore` takes a package kind (screen or data source) and the guarded child process of `screen.py` also runs `source.py`; `Registry.add` works on a running registry and `Registry.remove` was added.
 
 - The enclosure is a remix of Valve's case, modified for the EE05, and is published on Printables under CC BY-NC-SA 4.0. Valve's original design stays MIT;
   the code in this repository stays MIT. The enclosure files are not in this repository.

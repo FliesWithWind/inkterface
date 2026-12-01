@@ -2,6 +2,7 @@ import { ButtonItem, DropdownItem, PanelSection, PanelSectionRow, SliderField, T
 import { useState } from "react";
 import { getSettings, setSettings } from "../api";
 import { Connections } from "../components/Connections";
+import { DataSources } from "../components/DataSources";
 import { ErrorLine, Note } from "../components/common";
 import { Group, Styles } from "../components/ui";
 import { useAction, useLoad } from "../hooks";
@@ -65,6 +66,9 @@ export function SettingsPage() {
       <ErrorLine error={act.error} />
       <Group title="Connections" intro="How the panel reaches Wi-Fi, your Steam account and the weather. Secrets are saved on this device and never shown again.">
         <Connections s={s} act={act} />
+      </Group>
+      <Group title="Data sources" intro="Extra data for your screens, for example a calendar. Addresses and keys are saved on this device and never shown again.">
+        <DataSources devMode={s.developer_mode} />
       </Group>
       <Group card title="Behaviour" intro="When the panel changes screen, and how it keeps the picture clean.">
         <PanelSection>

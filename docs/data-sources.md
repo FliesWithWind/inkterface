@@ -17,9 +17,9 @@ reg.stop()
 
 The snapshot is a **flat dict keyed by the binding paths** below. It is flat because
 `system.cpu.load` is a number and `system.cpu.load.history` a list. Every path is always
-present; unknown is `None` (a history is `[]`). The screen engine may rely on this. Exact keys: `time.now`, `time.tz`,
+present; unknown is `None` (a history is `[]`). The screen engine may rely on this. Exact keys of the built-in sources: `time.now`, `time.tz`,
 the 11 `system.*` metrics and their `.history` siblings, `steam.now_playing`, `steam.user`, `steam.recent`, `steam.friends_online`,
-`weather` (a dict, nested access like `weather.forecast[0].icon` is the engine's job) and `_meta`; a test pins this set.
+`weather` (a dict, nested access like `weather.forecast[0].icon` is the engine's job) and `_meta`; a test pins this set. `ext.*` keys come from installed package sources (below), never from `default_registry`.
 
 * `time.now` is an aware `datetime`; use `S.dumps(snap)` to get JSON (datetimes become ISO strings).
 * `<path>.history`: last **60** numeric samples of that metric, **oldest first**, one per poll of
@@ -65,6 +65,19 @@ the 11 `system.*` metrics and their `.history` siblings, `steam.now_playing`, `s
 
 All HTTP goes through one injectable `fetch(url, timeout) -> bytes` (raises `FetchError`);
 tests inject fakes, the default is `urllib_fetch` (http/https only, 8 MB cap).
+
+### Package sources (`ext.*`)
+
+`default_registry` builds only the built-in sources; the plugin adds the enabled packages with `SourceManager.attach(registry)` (`extsources/manager.py`). Besides the built-in sources, the user can install [data source packages](source-packages.md). Each enabled one is a `Source` on the same registry (name `ext.<id>`), with its own thread, `interval`
+(60 s or more, default 900), failure isolation, backoff, stale flag after 3x and `None` after 10x the interval, `_meta` entry and change events, exactly as described above. Differences:
+
+* Every key is published as **`ext.<id>.<key>`** and only keys the package lists (`provides`, or derived from `fields` / the `ical` kind). A package cannot write any other snapshot key; keys match `[a-z][a-z0-9_]*`;
+  the serialized output of one poll is at most 64 KiB.
+* They can be added and removed while the registry runs (`Registry.add` on a running registry starts the thread, `Registry.remove(name)` ends it), so enabling a source does not reset the others' history.
+* Failed polls back off up to one hour (built-in sources: 15 minutes), because a calendar or API is polled every few minutes at most.
+* Network: https only, redirects included, 2 MiB, 15 s, through the injectable `fetch(url, timeout) -> bytes` (`extsources/fetch.py`, raising `FetchError`, whose text never holds the address).
+  Setting values never enter the snapshot, and secret ones are removed from every error text.
+* `_meta.sources["ext.<id>"].warning` carries what the source reports ("not configured: set url", "no value for: temp", a calendar's unsupported repeat rule).
 
 ## Paths
 

@@ -8,6 +8,8 @@ There are two tiers:
 | Declarative | `screen.json` + `assets/` | Validated, installed, **enabled**. No code runs. |
 | Code | the same + one `screen.py` | Validated, installed **disabled**, waits for the user's approval. |
 
+A screen can also show data of its own, from a [data source package](source-packages.md) (a calendar feed, a web API): list the source in `requires_sources` and bind to `ext.<id>.*`.
+
 Working examples: `decky/examples/hello-screen/` (declarative) and `decky/examples/hello-code-screen/` (code).
 All commands below run from `decky/py_modules` (or set `PYTHONPATH` to it); Python 3.11+ and the vendored Pillow are all you need.
 

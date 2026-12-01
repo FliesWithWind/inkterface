@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "id": "hello-code-source",
+  "name": "Hello Code Source",
+  "version": "1.0.0",
+  "author": "Inkterface contributors",
+  "description": "Example data source written in Python (code tier). Publishes a greeting and the minute of the hour. Needs approval after install.",
+  "kind": "code",
+  "interval": 60,
+  "provides": ["greeting", "minute"],
+  "settings": [
+    { "key": "greeting", "type": "string", "label": "Greeting", "default": "Hello from source.py" }
+  ]
+}

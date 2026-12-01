@@ -25,7 +25,8 @@ ID_RE = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 SEMVER_RE = re.compile(r"\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?")
 KEY_RE = re.compile(r"[a-z][a-z0-9_]*")
 
-TOP_KEYS = {"schema", "id", "name", "version", "author", "description", "active", "idle", "settings"}
+TOP_KEYS = {"schema", "id", "name", "version", "author", "description", "active", "idle", "settings", "requires_sources"}
+MAX_REQUIRED_SOURCES = 8
 ACTIVE_KEYS = {"size", "refresh_s", "code", "widgets", "triggers"}
 IDLE_KEYS = {"render_mode", "refresh_interval_s", "full_refresh_every", "sources", "widgets"}
 IDLE_WIDGETS = {"text", "number", "bar", "icon", "image", "clock"}
@@ -52,6 +53,7 @@ class Screen:
     active: dict | None = None
     idle: dict | None = None
     settings: list[dict] = field(default_factory=list)
+    requires_sources: list[str] = field(default_factory=list)   # data source package ids this screen binds to (`ext.<id>.*`)
 
     @property
     def refresh_s(self) -> float:
@@ -145,6 +147,7 @@ class _Validator:
         self.root = root
         self.errors: list[str] = []
         self.setting_kinds: dict[str, str] = {}
+        self.requires: set[str] = set()   # `requires_sources` ids: the only `ext.<id>.*` bindings allowed
 
     def err(self, path: str, msg: str) -> None:
         self.errors.append(f"{path}: {msg}")
@@ -180,6 +183,9 @@ class _Validator:
             pool = list(D.SOURCES) + [f"settings.{k}" for k in self.setting_kinds]
             hint = difflib.get_close_matches(ref, pool, n=1)
             self.err(path, f"unknown source '{ref}'" + (f" (did you mean '{hint[0]}'?)" if hint else ""))
+        elif kind == D.EXT:   # a data source package's value: its shape is that package's contract, any widget may bind it
+            if D.ext_source_id(ref) not in self.requires:
+                self.err(path, f"'{ref}' needs data source '{D.ext_source_id(ref)}' in requires_sources")
         elif kind not in kinds:
             self.err(path, f"source '{ref}' is {kind}; {what} needs {' or '.join(sorted(kinds))}")
 
@@ -312,14 +318,17 @@ def _try_format(v, spec) -> bool:
         return False
 
 
-def _validate_settings(v: _Validator, items) -> None:
+def _validate_settings(v: _Validator, items, allow_secret: bool = False) -> None:
+    """`allow_secret`: data source packages may mark a string setting `"secret": true` (never shown or logged)."""
     if not isinstance(items, list):
         return v.err("settings", f"must be an array, got {_type_name(items)}")
     seen: set[str] = set()
     for i, s in enumerate(items):
         p = f"settings[{i}]"
-        if not v.obj(s, p, SETTING_KEYS, {"key", "type", "default"}):
+        if not v.obj(s, p, SETTING_KEYS | ({"secret"} if allow_secret else set()), {"key", "type", "default"}):
             continue
+        if "secret" in s and (s["secret"] is not True or s.get("type") != "string" or s.get("default") != ""):
+            v.err(f"{p}.secret", "only true is allowed, on a 'string' setting whose default is \"\"")
         extra = {"number": {"min", "max"}, "enum": {"values"}}.get(s.get("type"), set())
         for k in ("min", "max", "values"):
             if k in s and k not in extra:
@@ -353,6 +362,18 @@ def _validate_settings(v: _Validator, items) -> None:
                 v.err(f"{p}.default", msg)
         if isinstance(s.get("key"), str) and t in D.SETTING_KINDS:
             v.setting_kinds[s["key"]] = D.SETTING_KINDS[t]
+
+
+def _validate_requires(v: _Validator, ids) -> None:
+    if not isinstance(ids, list):
+        return v.err("requires_sources", f"must be an array, got {_type_name(ids)}")
+    if len(ids) > MAX_REQUIRED_SOURCES:
+        v.err("requires_sources", f"too many ({len(ids)} > {MAX_REQUIRED_SOURCES})")
+    for i, sid in enumerate(ids[:MAX_REQUIRED_SOURCES]):
+        if v.string(sid, f"requires_sources[{i}]", 64, ID_RE, "source id (lowercase a-z, 0-9, '-')"):
+            if sid in v.requires:
+                v.err(f"requires_sources[{i}]", f"duplicate source '{sid}'")
+            v.requires.add(sid)
 
 
 def _validate_active(v: _Validator, a) -> None:
@@ -451,6 +472,8 @@ def validate_screen(data: Any, root: Path | None = None, folder_name: str | None
         v.string(data["version"], "version", 40, SEMVER_RE, "version (expected x.y.z)")
     if not ("active" in data or "idle" in data):
         v.err("", "needs an 'active' or an 'idle' section")
+    if "requires_sources" in data:
+        _validate_requires(v, data["requires_sources"])
     if "settings" in data:
         _validate_settings(v, data["settings"])
     if "active" in data:
@@ -494,4 +517,4 @@ def load_screen(path: str | Path, folder_name: str | None = None) -> Screen:
         raise ScreenError([f"screen.json: {e}" for e in errs])
     return Screen(root=root, id=data["id"], name=data["name"], version=data["version"], author=data["author"],
                   description=data.get("description", ""), active=data.get("active"), idle=data.get("idle"),
-                  settings=data.get("settings", []))
+                  settings=data.get("settings", []), requires_sources=data.get("requires_sources", []))

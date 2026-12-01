@@ -24,6 +24,7 @@ from .catalog import Catalog, CatalogError
 from .catalog import trust as catalog_trust
 from .catalog.client import DEFAULT_URL as CATALOG_DEFAULT_URL
 from .catalog.client import is_newer
+from .extsources import SourceManager
 from .firmware import FirmwareManager
 from .ota import github
 from .engine import Engine, Settings, usb_connect
@@ -42,7 +43,7 @@ from .tz import posix_tz
 
 log = logging.getLogger(__name__)
 
-SETTINGS_FILE, HOST_FILE, SCREENS_DIR = "settings.json", "host.json", "screens"
+SETTINGS_FILE, HOST_FILE, SCREENS_DIR, SOURCES_DIR = "settings.json", "host.json", "screens", "sources"
 BIN_DIR = ".bin"   # private 0700 copy of the idle renderer (Decky's zip extraction may drop the exec bit)
 # Static x86_64 build of the firmware's idle renderer, shipped in the zip (decky/scripts/build_idle_render.sh). Tests patch it.
 IDLE_RENDER_BIN = Path(__file__).resolve().parents[2] / "bin" / "idle_render_host"
@@ -219,6 +220,7 @@ def purge_if_requested(settings_dir) -> bool:
     for name in (SETTINGS_FILE, SETTINGS_FILE + ".corrupt", HOST_FILE, HOST_FILE + ".corrupt"):
         (d / name).unlink(missing_ok=True)
     shutil.rmtree(d / SCREENS_DIR, ignore_errors=True)
+    shutil.rmtree(d / SOURCES_DIR, ignore_errors=True)   # data source packages and their settings (secrets included)
     shutil.rmtree(d / BIN_DIR, ignore_errors=True)
     return True
 
@@ -232,10 +234,12 @@ class PluginCore:
                  fetch=urllib_fetch, version: str = "unknown", firmware_factory=FirmwareManager,
                  fw_fetch=github.urllib_fetch, on_firmware=None, sleep_watch=None,
                  catalog_fetch=None, catalog_key=catalog_trust.public_key, setup_fetch=setup_urllib_fetch,
-                 wifi_run=setup_tools.run_nmcli, **fw_kw):
+                 wifi_run=setup_tools.run_nmcli, source_kw=None, **fw_kw):
         """sleep_watch(on_sleep, on_wake) -> object with start()/stop(): the logind sleep hint (sleep_watch.SleepWatcher). None = off.
         catalog_fetch / catalog_key are the catalog's injection seam (tests only): a fetch(url,max_bytes,timeout) and the
-        public-key source. Default key is the empty production key, so a release build has no catalog key."""
+        public-key source. Default key is the empty production key, so a release build has no catalog key.
+        source_kw: SourceManager options (tests only): fetch, now, python, code_timeout."""
+        self._source_kw = dict(source_kw or {})
         self.dir, self.builtin_dir, self.version = Path(settings_dir), Path(builtin_dir), version
         self._connect, self._factory, self._fetch = connect, registry_factory, fetch
         self._fw_args = (firmware_factory, fw_fetch, on_firmware, fw_kw)
@@ -248,6 +252,7 @@ class PluginCore:
         self._lock = threading.RLock()
         self.engine: Engine | None = None
         self.store: PackageStore | None = None
+        self.sources: SourceManager | None = None
         self.catalog: Catalog | None = None
         self.host = HostConfig()
         self.host_error: str | None = None
@@ -263,9 +268,11 @@ class PluginCore:
             registry = None
             try:
                 self.store = PackageStore(self.dir / SCREENS_DIR, self.builtin_dir, fetch=self._fetch)
+                self.sources = SourceManager(self.dir / SOURCES_DIR, package_fetch=self._fetch, **self._source_kw)
                 self.catalog = self._make_catalog()
                 screens, errors = self._active_screens()
                 registry = self._factory(self.host.source_settings())
+                self.sources.attach(registry)   # the enabled data source packages, before the threads start
                 registry.start()
                 self.engine = Engine(registry, screens, settings, self._connect, settings_error=settings_error,
                                      screen_errors=errors, render=self._render)
@@ -419,14 +426,16 @@ class PluginCore:
              "description": info.description, "builtin": info.builtin, "enabled": info.enabled,
              "has_code": info.has_code, "code_sha256": info.code_sha256, "approved": info.approved,
              "needs_approval": info.needs_approval, "has_active": False, "has_idle": False, "refresh_s": None,
-             "settings_schema": [], "settings": {}}
+             "settings_schema": [], "settings": {}, "requires_sources": [], "missing_sources": []}
         try:
             s = load_screen(info.path, info.id)
         except ScreenError as e:
             d["error"] = e.errors[0]
             return d
         d.update(has_active=s.active is not None, has_idle=s.idle is not None, settings_schema=s.settings,
-                 refresh_s=s.refresh_s if s.active else None)
+                 refresh_s=s.refresh_s if s.active else None, requires_sources=s.requires_sources)
+        if s.requires_sources:   # data source packages this screen binds to that cannot supply data right now
+            d["missing_sources"] = self.sources.missing_for(s.requires_sources)
         if s.idle is not None:   # modes the panel layout compiles in; "idle_mode" is what would be uploaded
             d["idle_modes"] = supported_modes(s.idle, s.assets_dir)
             d["idle_mode"] = self.host.idle_modes.get(info.id) or s.idle.get("render_mode", "mono")
@@ -574,6 +583,7 @@ class PluginCore:
                 if url_changed:
                     self.catalog = self._make_catalog()   # point at the new base URL (cache dir is shared)
                 if registry is not None:
+                    self.sources.attach(registry)
                     registry.start()
                     old = eng.registry
                     eng.set_registry(registry)
@@ -716,6 +726,60 @@ class PluginCore:
                 self.host.save(self.dir / HOST_FILE)
             self._sync_screens()
             return {"ok": True}
+
+    # -- data sources (docs/source-packages.md) ------------------------------------
+    def list_sources(self) -> list:
+        """Installed data source packages: state, settings (secret values only as "set" / "unset") and health."""
+        self._need()
+        return self.sources.list()
+
+    def _source_call(self, fn, *args) -> dict:
+        """One change to a data source: {"ok": True, "source": view} or {"ok": False, "error"}. Never raises."""
+        with self._lock:
+            self._need()
+            try:
+                return {"ok": True, "source": fn(*args)}
+            except ScreenError as e:   # PackageError is one; none of these messages holds a setting value
+                return _fail(e.errors)
+            except OSError as e:
+                return _fail(f"cannot save: {e.strerror or e}")
+
+    def set_source_enabled(self, sid, enabled) -> dict:
+        if not isinstance(sid, str) or not isinstance(enabled, bool):
+            return _fail("need a data source id and true/false")
+        return self._source_call(self.sources.set_enabled, sid, enabled)
+
+    def approve_source(self, sid, version, sha256) -> dict:
+        if not all(isinstance(x, str) for x in (sid, version, sha256)):
+            return _fail("id, version and sha256 must be strings")
+        return self._source_call(self.sources.approve, sid, version, sha256)
+
+    def set_source_settings(self, sid, values) -> dict:
+        """Change settings of a data source. A secret set to "" is removed. Nothing is returned that was typed in."""
+        if not isinstance(sid, str):
+            return _fail("data source id must be a string")
+        return self._source_call(self.sources.set_settings, sid, values)
+
+    def import_source(self, source) -> dict:
+        """Install a data source package from a zip path or an https link. A developer feature, like import_package."""
+        with self._lock:
+            self._need()
+            if not self.host.developer_mode:
+                return _fail(DEV_OFF_MSG)
+        if not isinstance(source, str) or not source.strip() or len(source) > 2048:
+            return _fail("source must be a file path or an https URL")
+        r = self._source_call(self.sources.install, source.strip())
+        if r["ok"]:
+            r["needs_approval"] = r["source"]["needs_approval"]
+        return r
+
+    def uninstall_source(self, sid) -> dict:
+        if not isinstance(sid, str):
+            return _fail("data source id must be a string")
+        r = self._source_call(self.sources.uninstall, sid)
+        if r["ok"]:
+            r.pop("source")
+        return r
 
     # -- catalog (docs/screen-catalog.md) ----------------------------------------
     def _compat(self, entry) -> tuple[bool, str | None]:

@@ -79,6 +79,37 @@ export interface SettingDef {
 }
 export type SettingValue = boolean | number | string;
 
+/** A data source package setting. `secret` ones have no default and their value is only ever "set" or "unset". */
+export type SourceSettingDef = Omit<SettingDef, "default"> & { default?: boolean | number | string; secret?: boolean };
+
+/** A data source a screen needs that cannot supply data right now. */
+export interface MissingSource {
+  id: string;
+  reason: "not installed" | "needs approval" | "disabled";
+}
+
+/** An installed data source package (list_sources). Secret setting values are never in here: `settings[key]` is "set" or "unset". */
+export interface SourceInfo {
+  id: string;
+  name: string;
+  version: string;
+  author: string;
+  description: string;
+  enabled: boolean;
+  has_code: boolean;
+  code_sha256: string | null;
+  approved: boolean;
+  needs_approval: boolean;
+  kind: "http_json" | "ical" | "code" | null; // null: the package on disk is broken, see `error`
+  interval: number | null;
+  provides: string[];
+  settings_schema: SourceSettingDef[];
+  settings: Record<string, SettingValue>;
+  missing_settings: string[]; // settings the source needs before it can fetch anything
+  error: string | null;
+  warning: string | null;
+}
+
 export interface ScreenInfo {
   id: string;
   name: string;
@@ -100,6 +131,8 @@ export interface ScreenInfo {
   pinned: boolean;
   in_rotation: boolean;
   in_idle: boolean;
+  requires_sources: string[];
+  missing_sources: MissingSource[]; // required data sources that are not installed, off or not approved
   idle_modes?: IdleMode[]; // render modes the idle layout compiles in (only with has_idle)
   idle_mode?: IdleMode; // the one that would be uploaded
   error?: string;
@@ -185,6 +218,7 @@ export const getStatus = callable<[], Status>("get_status");
 export const listScreens = callable<[], ScreenInfo[]>("list_screens");
 export const getSettings = callable<[], Settings>("get_settings");
 export const getFirmwareStatus = callable<[], FirmwareStatus>("get_firmware_status");
+export const listSources = callable<[], SourceInfo[]>("list_sources");
 
 // Mutations never reject: a failed call (backend gone, bad input) is { ok: false, error }.
 function mutation<A extends unknown[], T = unknown>(name: string) {
@@ -211,6 +245,12 @@ export const setNowPlaying = mutation<[number | null]>("set_now_playing");
 export const importPackage = mutation<[string], { package: ScreenInfo; needs_approval: boolean }>("import_package");
 export const approvePackage = mutation<[string, string, string], { package: ScreenInfo }>("approve_package");
 export const uninstallPackage = mutation<[string]>("uninstall_package");
+export const setSourceEnabled = mutation<[string, boolean], { source: SourceInfo }>("set_source_enabled");
+export const approveSource = mutation<[string, string, string], { source: SourceInfo }>("approve_source");
+/** Change some settings of a data source. A secret set to "" is removed. */
+export const setSourceSettings = mutation<[string, Record<string, SettingValue>], { source: SourceInfo }>("set_source_settings");
+export const importSource = mutation<[string], { source: SourceInfo; needs_approval: boolean }>("import_source");
+export const uninstallSource = mutation<[string]>("uninstall_source");
 export const previewScreen = mutation<[string], { data_url: string }>("preview_screen");
 export const previewIdleScreen = mutation<[string, IdleMode | null], { data_url: string }>("preview_idle_screen");
 export const checkFirmware = callable<[], FirmwareStatus>("check_firmware"); // asks GitHub now; rejects only when the backend is down
@@ -252,7 +292,7 @@ export const steamProfile = mutation<[string | null], SteamProfile>("steam_profi
 export const testSteamKey = mutation<[], KeyTest>("test_steam_key");
 export const wifiCurrent = mutation<[], { ssid: string | null; saved: string[] }>("wifi_current");
 
-export type EventName = "status" | "screens_changed" | "settings_changed" | "firmware";
+export type EventName = "status" | "screens_changed" | "settings_changed" | "sources_changed" | "firmware";
 
 /** Subscribe to a backend event; returns the unsubscribe function. */
 export function onEvent<A extends unknown[]>(name: EventName, cb: (...args: A) => void): () => void {

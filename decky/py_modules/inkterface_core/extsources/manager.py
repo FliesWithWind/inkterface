@@ -1,0 +1,270 @@
+"""Installed data sources: the package store, their settings (secrets included) and their place in the running registry.
+
+    <root>/state.json            enabled flags and code approvals (PackageStore, kind=SOURCE)
+    <root>/<id>/<version>/       one installed package
+    <root>/settings.json         {"schema": 1, "values": {"<id>": {key: value}}}, mode 0600: it can hold secrets
+
+Secret setting values never leave this module: `view()` answers "set" / "unset" for them, error texts are scrubbed
+by `ExtSource`, and values only reach the source object that needs them. See docs/source-packages.md.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import tempfile
+import threading
+from pathlib import Path
+
+from ..packages import PackageError, PackageStore
+from ..packages.fetch import urllib_fetch as package_fetch
+from ..packages.sandbox import SOURCE_TIMEOUT_S
+from ..screens import ScreenError
+from ..screens.schema import ID_RE, resolve_settings
+from .fetch import https_fetch
+from .manifest import SOURCE, SourcePackage, load_source
+from .sources import ExtSource, NotConfigured, build_source, expand
+
+log = logging.getLogger(__name__)
+SETTINGS_FILE = "settings.json"
+MAX_ENABLED = 16
+MAX_VALUE_CHARS = 2000
+
+
+def _write_private(path: Path, doc: dict) -> None:
+    """Atomic and 0600 from the first byte, like host.json: the file can hold secret values."""
+    os.makedirs(path.parent, mode=0o700, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".settings-", suffix=".tmp", dir=path.parent)
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(doc, f, indent=1, sort_keys=True)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+class SourceManager:
+    def __init__(self, root: str | Path, *, fetch=https_fetch, package_fetch=package_fetch, now=None,
+                 code_timeout: float = SOURCE_TIMEOUT_S, python: str | None = None):
+        self.root = Path(root)
+        self.store = PackageStore(self.root, None, kind=SOURCE, fetch=package_fetch)
+        self._fetch, self._now, self._code_timeout, self._python = fetch, now, code_timeout, python
+        self._lock = threading.RLock()
+        self._registry = None
+        self._live: dict[str, tuple] = {}            # id -> signature of the source object in the registry
+        self._objects: dict[str, ExtSource] = {}
+        self._errors: dict[str, str] = {}            # id -> why it is enabled but not running
+        self._values = self._load_values()
+
+    # -- settings file ------------------------------------------------------------------------------------
+    def _load_values(self) -> dict[str, dict]:
+        f = self.root / SETTINGS_FILE
+        try:
+            doc = json.loads(f.read_text("utf-8"))
+            values = doc["values"]
+            if not isinstance(values, dict):
+                raise ValueError("'values' is not an object")
+        except FileNotFoundError:
+            return {}
+        except (OSError, ValueError, KeyError, TypeError):   # the text is not logged: it may hold a secret
+            log.error("%s unreadable; starting without saved source settings, old file kept as %s.bad", f, SETTINGS_FILE)
+            try:
+                f.replace(f.with_name(SETTINGS_FILE + ".bad"))
+            except OSError:
+                pass
+            return {}
+        return {k: dict(v) for k, v in values.items() if isinstance(k, str) and ID_RE.fullmatch(k) and isinstance(v, dict)}
+
+    def _save_values(self) -> None:
+        _write_private(self.root / SETTINGS_FILE, {"schema": 1, "values": self._values})
+
+    def _effective(self, pkg: SourcePackage) -> dict:
+        """Defaults overlaid with the saved values. A saved value that no longer fits the (upgraded) schema is ignored."""
+        saved = self._values.get(pkg.id, {})
+        try:
+            return pkg.resolve_settings(saved)
+        except ScreenError:
+            ok = {}
+            for k, v in saved.items():
+                try:
+                    resolve_settings(pkg.settings, {k: v})
+                    ok[k] = v
+                except ScreenError:
+                    pass
+            return pkg.resolve_settings(ok)
+
+    # -- registry -----------------------------------------------------------------------------------------
+    def attach(self, registry) -> None:
+        """Use `registry` from now on (also when the plugin swaps it for a new one) and put every enabled source in it."""
+        with self._lock:
+            self._registry, self._live, self._objects = registry, {}, {}
+            self.sync()
+
+    def _signature(self, info, pkg: SourcePackage) -> tuple:
+        return (info.version, info.code_sha256, json.dumps(self._effective(pkg), sort_keys=True))
+
+    def sync(self) -> None:
+        """Make the registry match the store: start sources that are on, drop the ones that are off, rebuild changed ones."""
+        with self._lock:
+            reg = self._registry
+            if reg is None:
+                return
+            wanted, errors = {}, {}
+            for info in self.store.list():
+                if info.enabled:
+                    try:
+                        wanted[info.id] = (info, load_source(info.path, info.id))
+                    except (ScreenError, PackageError) as e:
+                        errors[info.id] = "; ".join(e.errors)
+            for pid in list(self._live):
+                if pid not in wanted or self._live[pid] != self._signature(*wanted[pid]):
+                    reg.remove(f"ext.{pid}")
+                    del self._live[pid], self._objects[pid]
+            self._errors = errors
+            for pid, (info, pkg) in wanted.items():
+                if pid in self._live:
+                    continue
+                if len(self._live) >= MAX_ENABLED:
+                    self._errors[pid] = f"not started: at most {MAX_ENABLED} data sources can run at once"
+                    continue
+                try:
+                    src = build_source(pkg, self._effective(pkg), fetch=self._fetch, now=self._now,
+                                       **({"code_for_run": (lambda p=pid: self.store.code_for_run(p)),
+                                           "timeout": self._code_timeout, "python": self._python} if pkg.kind == "code" else {}))
+                    reg.add(src)
+                except Exception as e:  # noqa: BLE001 - a source that cannot start must not stop the others
+                    self._errors[pid] = f"{type(e).__name__}: {e}"[:300]
+                    continue
+                self._live[pid], self._objects[pid] = self._signature(info, pkg), src
+
+    # -- reading ------------------------------------------------------------------------------------------
+    def view(self, info, pkg: SourcePackage | None = None) -> dict:
+        """What the UI may see. Secret setting values become "set" / "unset"."""
+        d = {"id": info.id, "name": info.name, "version": info.version, "author": info.author, "description": info.description,
+             "enabled": info.enabled, "has_code": info.has_code, "code_sha256": info.code_sha256, "approved": info.approved,
+             "needs_approval": info.needs_approval, "kind": None, "interval": None, "provides": [], "settings_schema": [],
+             "settings": {}, "missing_settings": [], "error": None, "warning": None}
+        try:
+            pkg = pkg or load_source(info.path, info.id)
+        except ScreenError as e:
+            d["error"] = e.errors[0]
+            return d
+        values = self._effective(pkg)
+        secrets = set(pkg.secret_keys)
+        d.update(kind=pkg.kind, interval=pkg.interval, provides=list(pkg.provides),
+                 settings_schema=[{k: v for k, v in s.items() if not (k == "default" and s.get("secret"))} for s in pkg.settings],
+                 settings={k: (("set" if v else "unset") if k in secrets else v) for k, v in values.items()})
+        if pkg.kind != "code":
+            try:
+                expand(pkg.url, values, whole=True)
+            except NotConfigured as e:
+                d["missing_settings"] = e.keys
+        src = self._objects.get(info.id)
+        d["error"] = self._errors.get(info.id) or (src.last_error if src else None)
+        d["warning"] = src.warning if src else None
+        return d
+
+    def list(self) -> list[dict]:
+        with self._lock:
+            return [self.view(i) for i in self.store.list()]
+
+    def missing_for(self, ids) -> list[dict]:
+        """Which of the data source ids a screen requires cannot supply data now: [{"id", "reason"}]."""
+        with self._lock:
+            have = {i.id: i for i in self.store.list()}
+        out = []
+        for sid in ids:
+            i = have.get(sid)
+            if i is None:
+                out.append({"id": sid, "reason": "not installed"})
+            elif i.needs_approval:
+                out.append({"id": sid, "reason": "needs approval"})
+            elif not i.enabled:
+                out.append({"id": sid, "reason": "disabled"})
+        return out
+
+    # -- changing -----------------------------------------------------------------------------------------
+    def _enabled_count(self) -> int:
+        return sum(1 for i in self.store.list() if i.enabled)
+
+    def install(self, source) -> dict:
+        with self._lock:
+            info = self.store.install(source)
+            self._drop_stale_values(info)
+            self.sync()
+            return self.view(self.store.get(info.id))
+
+    def _drop_stale_values(self, info) -> None:
+        pkg = load_source(info.path, info.id)
+        saved = self._values.get(pkg.id)
+        if saved:
+            keep = self._effective(pkg)
+            self._values[pkg.id] = {k: v for k, v in saved.items() if k in keep and keep[k] == v}
+            self._save_values()
+
+    def set_enabled(self, pid: str, enabled: bool) -> dict:
+        with self._lock:
+            if enabled and not self.store.get(pid).enabled and self._enabled_count() >= MAX_ENABLED:
+                raise PackageError(f"at most {MAX_ENABLED} data sources can be on at once")
+            info = self.store.enable(pid) if enabled else self.store.disable(pid)
+            self.sync()
+            return self.view(info)
+
+    def approve(self, pid: str, version: str, sha256: str) -> dict:
+        with self._lock:
+            if not self.store.get(pid).enabled and self._enabled_count() >= MAX_ENABLED:
+                raise PackageError(f"at most {MAX_ENABLED} data sources can be on at once")
+            info = self.store.approve(pid, version, sha256)
+            self.sync()
+            return self.view(info)
+
+    def uninstall(self, pid: str) -> None:
+        with self._lock:
+            self.store.uninstall(pid)
+            if self._values.pop(pid, None) is not None:
+                self._save_values()
+            self.sync()
+
+    def set_settings(self, pid: str, patch) -> dict:
+        """Change some settings. A secret set to "" is deleted. Raises PackageError; its text holds no setting value."""
+        with self._lock:
+            info = self.store.get(pid)
+            try:
+                pkg = load_source(info.path, pid)
+            except ScreenError as e:
+                raise PackageError(e.errors) from None
+            if not isinstance(patch, dict) or not patch:
+                raise PackageError("settings must be a non-empty object")
+            try:
+                resolve_settings(pkg.settings, patch)
+            except ScreenError as e:
+                raise PackageError(e.errors) from None
+            for k, v in patch.items():
+                if isinstance(v, str) and (len(v) > MAX_VALUE_CHARS or any(ord(c) < 32 or ord(c) == 127 for c in v)):
+                    raise PackageError(f"settings.{k}: must be text of at most {MAX_VALUE_CHARS} characters without control characters")
+            mine = dict(self._values.get(pid, {}))
+            secrets = set(pkg.secret_keys)
+            for k, v in patch.items():
+                if k in secrets and v == "":
+                    mine.pop(k, None)
+                else:
+                    mine[k] = v
+            old = self._values.get(pid)
+            self._values[pid] = mine
+            try:
+                self._save_values()
+            except OSError:
+                if old is None:
+                    self._values.pop(pid, None)
+                else:
+                    self._values[pid] = old
+                raise
+            self.sync()
+            return self.view(info, pkg)

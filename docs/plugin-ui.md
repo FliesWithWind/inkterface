@@ -37,7 +37,7 @@ Files in `DECKY_PLUGIN_SETTINGS_DIR`: `settings.json` (engine settings), `host.j
 | Callable | Arguments | Returns |
 |----------|-----------|---------|
 | `get_status` | none | engine status (see [engine.md](engine.md#status)) plus `ui_state` (`connected` / `connecting` / `waiting` / `firmware_too_old` / `updating` / `stopped`), `idle_supported`, `idle` (see [Idle layouts on the panel](#idle-layouts-on-the-panel)), `plugin_version`, `host_error`. `last_error` is scrubbed of the Steam key. |
-| `list_screens` | none | list of screens (built-in and installed): `id, name, version, author, description, builtin, enabled, has_code, code_sha256, approved, needs_approval, has_active, has_idle, refresh_s, settings_schema, settings` (effective values), `current, pinned, in_rotation, in_idle`, for screens with an idle layout `idle_modes` (render modes it compiles in) and `idle_mode` (the one that would be uploaded), and `error` if the screen or its stored settings are broken. |
+| `list_screens` | none | list of screens (built-in and installed): `id, name, version, author, description, builtin, enabled, has_code, code_sha256, approved, needs_approval, has_active, has_idle, refresh_s, settings_schema, settings` (effective values), `current, pinned, in_rotation, in_idle`, `requires_sources` (ids from `screen.json`) and `missing_sources` (`[{id, reason}]`, reason `not installed`, `disabled` or `needs approval`: the data sources the screen needs that cannot supply data now), for screens with an idle layout `idle_modes` (render modes it compiles in) and `idle_mode` (the one that would be uploaded), and `error` if the screen or its stored settings are broken. |
 | `get_settings` | none | engine settings + `weather_lat, weather_lon, units, steamid64, idle_screens, idle_modes, idle_rotate_s, wifi_ssid, purge_on_uninstall`, `steam_api_key` and `wifi_pass` as **`"set"` or `"unset"`**, and `errors` (problems found when the files were loaded). |
 | `set_settings` | `patch` object | `{ok, settings}`. Allowed keys: `rotation_interval_s` (5..86400), `idle_timeout_s` (15..3600, sent to the panel in `MODE`), `ghost_clear_minutes` (0..120, 0 = never; minutes between the full refreshes that clear ghosting, see [ghost-clear.md](ghost-clear.md)), `auto_now_playing`, `now_playing_screen`, `ingame_enabled` (bool, default false; the first time it is turned on the in-game profile starts as a copy of the normal one), `weather_lat` (-90..90) with `weather_lon` (-180..180) (both or neither; `null` clears), `weather_place` (text, at most 120 characters: the name of the place the coordinates were picked for; moving the coordinates without sending a new `weather_place` clears it), `units` (`metric`/`imperial`), `steamid64` (empty or 17 digits), `steam_api_key` (empty to remove, else 32 hex characters), `idle_screens` (installed screens that have an idle layout, in display order), `idle_modes` (`{screen id: mono|gray4}`, only modes the layout compiles in), `idle_rotate_s` (0 = stay on the first, else 10..65535), `wifi_ssid` (<= 32 bytes), `wifi_pass` (<= 63 bytes, empty to remove), `purge_on_uninstall`, `developer_mode` (bool, default false), `catalog_url` (empty = default, else an `https://` URL up to 300 characters without spaces or user info; a trailing `/` is added). Changing any idle-related key rebuilds the idle store; it is uploaded if the bytes differ. Changing a source setting rebuilds the data registry. `rotation`, `pinned` and per-screen values have their own callables. |
 | `set_screen_settings` | `screen_id, values` | validated against the screen's `settings` schema (type, min/max, enum). `{}` resets the screen to its defaults. `{ok, settings}` with the effective values. |
@@ -46,6 +46,12 @@ Files in `DECKY_PLUGIN_SETTINGS_DIR`: `settings.json` (engine settings), `host.j
 | `set_screen_enabled` | `screen_id, enabled` | enabling a code package that is not approved is refused. Disabling the pinned screen unpins it. |
 | `set_now_playing` | `appid` or `null` | called by the frontend from SteamClient events. Validated here (positive integer, digits-only string ok). Works with no panel connected. |
 | `import_package` | `source` (file path or `https://` URL) | **Developer feature**: refused with `Importing a zip or link is a developer feature. Turn on Developer mode in Settings first.` unless `developer_mode` is on. `{ok, package, needs_approval}`. All checks of [screen-packages.md](screen-packages.md) apply; nothing is installed unless the whole package is valid. A code package is installed **disabled**. |
+| `list_sources` | none | the installed [data source packages](source-packages.md): `id, name, version, author, description, enabled, has_code, code_sha256, approved, needs_approval, kind` (`http_json`, `ical`, `code`, or `null` for a broken package), `interval, provides, settings_schema` (a secret setting has `secret: true` and no `default`), `settings` (effective values; a **secret is `"set"` or `"unset"`, never its value**), `missing_settings` (what it needs before it can fetch), `error` (last failed poll, scrubbed of secrets) and `warning`. Rejects when the plugin is not running. |
+| `import_source` | `source` (file path or `https://` URL) | **Developer feature**, refused like `import_package` unless `developer_mode` is on. `{ok, source, needs_approval}`. The same importer checks as screens; a declarative source is installed **enabled**, a code source **disabled**. |
+| `approve_source` | `source_id, version, sha256` | must equal the installed id, version and sha256 of `source.py` **now**, else refused. Enables the source. |
+| `set_source_enabled` | `source_id, enabled` | enabling a code source that is not approved is refused; at most 16 sources can be on at once. `{ok, source}`. |
+| `set_source_settings` | `source_id, values` | a patch of the source's settings, validated against its schema (unknown key, wrong type or range, control characters and more than 2000 characters are refused with a message that holds no value). A **secret set to `""` is deleted**. `{ok, source}` with secrets as `"set"`/`"unset"`. The values are saved to `sources/settings.json` (mode 0600) and the source restarts with them; nothing else is touched. |
+| `uninstall_source` | `source_id` | removes the package and its saved settings. `{ok}`. |
 | `catalog_refresh` | none | fetch the signed catalog index and its signature, verify with the bundled catalog key, refuse a lower `serial`, save to the cache. `{ok, fetched_at, count}`. Offline or a bad signature: `{ok: false, error}` and the saved catalog stays usable. With no bundled key (the production value is empty until a maintainer sets it) every catalog call refuses. See [screen-catalog.md](screen-catalog.md). |
 | `catalog_list` | none | the saved catalog, no network: `{ok, entries, fetched_at, url}`; per entry `id, name, version, author, description, has_code, has_active, has_idle, size, min_plugin_version, installed, installed_version, update_available, needs_approval, compatible, incompatible_reason`. Nothing saved yet: `entries: []`, `fetched_at: null`. A saved catalog that fails verification: `{ok: false, error}`. |
 | `catalog_updates` | none | `{ok, updates: [{id, name, installed_version, version}]}` for installed (non built-in) screens with a newer catalog version. |
@@ -78,7 +84,8 @@ Subscribe with `addEventListener(name, cb)` from `@decky/api`; the frontend wrap
 |-------|---------|---------|
 | `status` | the `get_status` dict | by a 1 s watcher when `ui_state`, `current_screen`, `pinned`, `now_playing`, `profile`, `fw_version`, `last_error`, `last_frame_at` or `reconnects` change (so about once per panel refresh), and after every successful change |
 | `settings_changed` | none | after `set_settings`, `set_screen_settings`, `pin_screen`, `unpin_screen`, `set_rotation`, `uninstall_package` |
-| `screens_changed` | none | after `set_screen_enabled`, `import_package`, `catalog_install`, `approve_package`, `uninstall_package` |
+| `screens_changed` | none | after `set_screen_enabled`, `import_package`, `catalog_install`, `approve_package`, `uninstall_package`, and every data source change below (a screen's `missing_sources` depends on them) |
+| `sources_changed` | none | after `import_source`, `approve_source`, `set_source_enabled`, `set_source_settings`, `uninstall_source` |
 | `firmware` | the `get_firmware_status` dict | on every change of the check or the install (state changes, and progress at most once per percent) |
 
 Failed calls emit nothing.
@@ -155,7 +162,7 @@ units, Steam key and SteamID, Wi-Fi SSID and password. Secrets go to the panel o
 
 ### Settings
 
-One page, three groups (`Group` in `components/ui.tsx`: a heading, an optional one-line intro, then Steam's own sections). Connections comes first so the
+One page, several groups (`Group` in `components/ui.tsx`: a heading, an optional one-line intro, then Steam's own sections). Connections comes first so the
 Standby Screens page's link lands on it.
 
 1. **Connections** (`components/Connections.tsx`), all usable with a controller:
@@ -168,8 +175,13 @@ Standby Screens page's link lands on it.
    - **Weather** (`WeatherSection.tsx`): the chosen place by name ("Kraków, Poland"), **Search** by town name (`search_places`), **Use approximate location** (`locate_by_ip`; says that
      ipwho.is gets the IP address, shows the answer for confirmation), **Remove location**, **Units** (the first place ever chosen sets them from the system locale: imperial for US-style locales),
      and **Advanced: type coordinates**.
-2. **Behaviour**: standby timeout, **Full refresh to clear ghosting** (a dropdown: Never / every 5 / 10 (default) / 15 / 30 min / hour / 2 hours; a value set by hand in `settings.json` also shows up in the list; see [ghost-clear.md](ghost-clear.md)), auto-switch to Now Playing. (Rotation interval is on the Live Screens page.)
-3. **Data and uninstall**: *delete my settings and packages when the plugin is uninstalled*. Set apart (divider and extra space) so a destructive
+2. **Data sources** (`components/DataSources.tsx`, built on the same card as Connections): one card per installed [data source package](source-packages.md) with its state in words
+   (**On**, **Off**, **Needs setup**, **Needs approval**, **Error**; errors and approval first), who made it, **Enabled**, **Review and approve** for a code source (the dialog shows id, version, author and
+   the sha256 of `source.py`), the source's plain settings in the same form screens use, each **secret** setting as a write-only secret field (never prefilled, never shown again), and **Uninstall** (asks first).
+   With Developer mode on there is an import row (`import_source`). A card starts open when the source needs setup or approval or has an error. Live Screens and the Store's Installed sheet show a **Needs data source** badge
+   and a sentence naming the missing source and why for a screen with `missing_sources`.
+3. **Behaviour**: standby timeout, **Full refresh to clear ghosting** (a dropdown: Never / every 5 / 10 (default) / 15 / 30 min / hour / 2 hours; a value set by hand in `settings.json` also shows up in the list; see [ghost-clear.md](ghost-clear.md)), auto-switch to Now Playing. (Rotation interval is on the Live Screens page.)
+4. **Data and uninstall**: *delete my settings and packages when the plugin is uninstalled*. Set apart (divider and extra space) so a destructive
    switch is not next to the credentials above it.
 
 A failed load shows the reason and **Try again**.
@@ -284,6 +296,10 @@ The only secret is the Steam Web API key.
   `SteamWeb` already masks the key in its error messages; `get_status().last_error` and settings errors are additionally scrubbed of the stored key.
 - A corrupt `host.json` is moved to `host.json.corrupt` (it may hold the key) rather than parsed leniently or logged.
 - It reaches only the Steam Web API source. Package code never receives it (screens get the data snapshot, which holds no credentials, and an empty environment).
+
+Data source packages ([source-packages.md](source-packages.md)) add secret *settings* an author marks `"secret": true` (a calendar address, an API key). They live only in
+`sources/settings.json` (mode 0600, written like `host.json`), are returned by no callable (`"set"` / `"unset"`), are not in the data snapshot, and are removed from every source error text (raw and percent-encoded).
+A code source receives its own settings, secrets included, because it needs them: that is part of what the user approves.
 
 ## Tests
 

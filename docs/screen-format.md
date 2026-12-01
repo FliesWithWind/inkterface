@@ -70,6 +70,7 @@ Unknown keys are rejected everywhere (a typo is an error, with a "did you mean" 
 | `active` | object | one of `active`/`idle` | See below |
 | `idle` | object | one of `active`/`idle` | See [Idle section](#idle-section) |
 | `settings` | array | no | User-editable options, see [Settings](#settings) |
+| `requires_sources` | array | no | Up to 8 ids of [data source packages](source-packages.md) the screen binds to (`ext.<id>.*`); the plugin tells the user which one is missing, off or not approved |
 
 ### `active` section
 
@@ -284,6 +285,7 @@ Widgets bind to dotted paths. Unknown paths are rejected when the package loads.
 | `weather.forecast[n].high`, `.low` | number | |
 | `weather.forecast[n].icon` | string | |
 | `settings.<key>` | per setting | From this screen's own `settings` |
+| `ext.<id>.<key>`, `ext.<id>.<key>[n].<field>` | any | Published by the [data source package](source-packages.md) `<id>`, which must be listed in `requires_sources`. The shape is that source's contract, so any widget that binds accepts it; a value of the wrong kind draws `--`. In a template: `{ext.ical-calendar.events[0].title}` |
 
 Kinds: **number** (int or float, never a bool), **string**, **series** (list of numbers), **path** (a file
 path), **time**. Which kind each widget accepts is listed above; using the wrong kind is a load error.
