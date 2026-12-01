@@ -24,7 +24,7 @@ jobs:
           python-version: "3.14" # what Decky Loader ships; the vendored Pillow is the cp314 build
       # pyserial: opt-in tty-state oracle test only (never shipped); cryptography: ed25519 cross-check
       # fonttools: only the freshness check of the derived fonts (decky/scripts/make_inkterface_mono.py --check)
-      - run: pip install pytest==9.1.1 pyserial==3.5 cryptography==44.0.0 coverage==7.17.2 fonttools==4.68.0
+      - run: pip install pytest==9.1.1 pyserial==3.5 cryptography==44.0.0 coverage==7.17.2 fonttools==4.68.0 hypothesis==6.170.27
       - name: Fetch the pinned, sha256-checked Pillow (not in git)
         run: decky/scripts/vendor.sh
       - name: No new large binaries (2 MB cap)
