@@ -30,3 +30,5 @@ Plugin log (Decky: Settings, Developer, or `journalctl -u plugin_loader`). Remov
 **Anything else** (a code screen involved? a second USB serial device plugged in?)
 
 For a security problem, do not file an issue: see [SECURITY.md](../../SECURITY.md).
+
+_A Kiro Crew triage comment will follow. The maintainer has the final say. See [docs/maintaining.md](../../docs/maintaining.md)._

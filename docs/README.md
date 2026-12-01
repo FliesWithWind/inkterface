@@ -17,6 +17,7 @@ Release notes: [CHANGELOG.md](../CHANGELOG.md). Security: [SECURITY.md](../SECUR
 | [data-sources.md](data-sources.md) | Data you can bind to (time, system, Steam, weather) and how sources behave |
 | [plugin-ui.md](plugin-ui.md) | Decky plugin backend callables, events and every UI page |
 | [ota.md](ota.md) | Signed firmware updates over USB: flow, trust model, maintainer runbook, rollback |
+| [maintaining.md](maintaining.md) | How the project is run: the maintainer, Kiro Crew, review and triage, and what stays with the human maintainer |
 | [RELEASING.md](RELEASING.md) | Maintainer steps for a release: keypair, secret, public key, PR, tags, verifying the signed release |
 | Photos: [live telemetry](img/build/live-telemetry.webp), [front](img/build/steam-machine-front.jpg), [back](img/build/build-back.jpg); Gaming Mode captures: [Live Screens](ui/device/gm-live.png), [In a game](ui/device/gm-live-ingame.png), [Standby Screens](ui/device/gm-standby.png), [Screen Store](ui/device/gm-store.png) | Images for the [project readme](../readme.md) and [hardware.md](hardware.md) |
 
