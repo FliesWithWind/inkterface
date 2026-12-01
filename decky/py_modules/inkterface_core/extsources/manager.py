@@ -9,6 +9,7 @@ by `ExtSource`, and values only reach the source object that needs them. See doc
 """
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import os
@@ -52,6 +53,21 @@ def _write_private(path: Path, doc: dict) -> None:
         raise
 
 
+def _resolved_host(pkg: SourcePackage, values: dict) -> str | None:
+    """The host a declarative source's request goes to with these values, or None when it would make no request (a setting is empty)."""
+    if pkg.kind == "code":
+        return None
+    try:
+        return urllib.parse.urlsplit(expand(pkg.url, values, whole=True)).hostname
+    except (NotConfigured, ValueError):
+        return None
+
+
+def _url_keys(pkg: SourcePackage) -> set[str]:
+    """The settings that end up in the request address."""
+    return set(re.findall(r"\{settings\.([a-z][a-z0-9_]*)", pkg.url))
+
+
 def _destination(pkg: SourcePackage, values: dict) -> str:
     """Where a declarative source sends its saved settings, for the user to read. The host of its address template, built
     with the saved NON-secret settings; when the host comes from a secret setting, or from a setting that is not set, it says so."""
@@ -85,10 +101,12 @@ class SourceManager:
         self._live: dict[str, tuple] = {}            # id -> signature of the source object in the registry
         self._objects: dict[str, ExtSource] = {}
         self._errors: dict[str, str] = {}            # id -> why it is enabled but not running
-        self._values, self._confirm, self._secret_keys = self._load_values()
+        self._values, self._confirm, self._secret_keys, self._pins = self._load_values()
+        self._prune_orphans()
+        self._pin_legacy()
 
     # -- settings file ------------------------------------------------------------------------------------
-    def _load_values(self) -> tuple[dict[str, dict], dict[str, dict], dict[str, list]]:
+    def _load_values(self) -> tuple[dict[str, dict], dict[str, dict], dict[str, list], dict[str, dict]]:
         f = self.root / SETTINGS_FILE
         try:
             doc = json.loads(f.read_text("utf-8"))
@@ -96,24 +114,88 @@ class SourceManager:
             if not isinstance(values, dict):
                 raise ValueError("'values' is not an object")
         except FileNotFoundError:
-            return {}, {}, {}
+            return {}, {}, {}, {}
         except (OSError, ValueError, KeyError, TypeError):   # the text is not logged: it may hold a secret
             log.error("%s unreadable; starting without saved source settings, old file kept as %s.bad", f, SETTINGS_FILE)
             try:
                 f.replace(f.with_name(SETTINGS_FILE + ".bad"))
             except OSError:
                 pass
-            return {}, {}, {}
+            return {}, {}, {}, {}
+        pins = doc.get("pins")
+        pins = {k: {a: b for a, b in v.items() if isinstance(a, str) and isinstance(b, str)} for k, v in pins.items()
+                if isinstance(k, str) and isinstance(v, dict)} if isinstance(pins, dict) else {}
         keys = doc.get("secret_keys")
         keys = {k: [x for x in v if isinstance(x, str)] for k, v in keys.items() if isinstance(k, str) and isinstance(v, list)} if isinstance(keys, dict) else {}
         confirm = doc.get("confirm")
         confirm = {k: {"from": str(v.get("from", "")), "version": str(v.get("version", ""))} for k, v in confirm.items()
                    if isinstance(k, str) and ID_RE.fullmatch(k) and isinstance(v, dict)} if isinstance(confirm, dict) else {}
-        return {k: dict(v) for k, v in values.items() if isinstance(k, str) and ID_RE.fullmatch(k) and isinstance(v, dict)}, confirm, keys
+        return {k: dict(v) for k, v in values.items() if isinstance(k, str) and ID_RE.fullmatch(k) and isinstance(v, dict)}, confirm, keys, pins
 
     def _save_values(self) -> None:
         _write_private(self.root / SETTINGS_FILE, {"schema": 1, "values": self._values, "confirm": self._confirm,
-                                                  "secret_keys": self._secret_keys})
+                                                  "secret_keys": self._secret_keys, "pins": self._pins})
+
+    def _snapshot(self):
+        return copy.deepcopy((self._values, self._confirm, self._secret_keys, self._pins))
+
+    def _restore(self, snap) -> None:
+        self._values, self._confirm, self._secret_keys, self._pins = copy.deepcopy(snap)
+
+    def _prune_orphans(self) -> None:
+        """Saved values of a package that is not installed belong to nobody: a later package with the same id must not inherit them."""
+        installed = set(self.store.installed_versions())
+        dirty = False
+        for table in (self._values, self._confirm, self._secret_keys, self._pins):
+            for pid in [k for k in table if k not in installed]:
+                del table[pid]
+                dirty = True
+        if dirty:
+            try:
+                self._save_values()
+            except OSError:
+                log.error("could not remove the saved settings of packages that are gone")   # pruned in memory; pruned again at the next start
+
+    def _all_secret_keys(self, pid: str, pkg: SourcePackage) -> set[str]:
+        """Settings that hold secrets: what the manifest flags plus what was ever stored as secret. A later version cannot unflag one."""
+        return set(pkg.secret_keys) | set(self._secret_keys.get(pid, ()))
+
+    def _pin(self, pid: str, pkg: SourcePackage, keys) -> None:
+        """Pin the stored values of `keys` to the host the source sends them to now ("" when it has no host yet: nothing was sent)."""
+        host = _resolved_host(pkg, self._effective(pkg)) or ""
+        pins = self._pins.setdefault(pid, {})
+        for k in keys:
+            pins[k] = host
+
+    def _violations(self, pid: str, pkg: SourcePackage) -> list[str]:
+        """Stored secrets this source would send to a host they were not pinned to. Whatever the manifest says about them."""
+        host = _resolved_host(pkg, self._effective(pkg))
+        if host is None:
+            return []
+        stored = {k for k in self._all_secret_keys(pid, pkg) if self._values.get(pid, {}).get(k)}
+        return sorted(k for k in stored & _url_keys(pkg) if self._pins.get(pid, {}).get(k) != host)
+
+    def _pin_legacy(self) -> None:
+        """Settings files from before pins existed: trust the installed version once and pin to where it sends them now."""
+        dirty = False
+        for pid in self.store.installed_versions():
+            if pid in self._confirm or not self._values.get(pid):
+                continue
+            try:
+                pkg = load_source(self.store.get(pid).path, pid)
+            except (ScreenError, PackageError):
+                continue
+            keys = self._all_secret_keys(pid, pkg)
+            todo = [k for k in keys if self._values[pid].get(k) and k not in self._pins.get(pid, {})]
+            if todo or (keys - set(self._secret_keys.get(pid, ()))):
+                self._pin(pid, pkg, todo)
+                self._secret_keys[pid] = sorted(keys)
+                dirty = True
+        if dirty:
+            try:
+                self._save_values()
+            except OSError:
+                log.error("could not record where saved settings are sent")
 
     def _effective(self, pkg: SourcePackage) -> dict:
         """Defaults overlaid with the saved values. A saved value that no longer fits the (upgraded) schema is ignored."""
@@ -150,9 +232,19 @@ class SourceManager:
             for info in self.store.list():
                 if info.enabled and info.id not in self._confirm:   # a pending confirmation wins over the store's flag
                     try:
-                        wanted[info.id] = (info, load_source(info.path, info.id))
+                        pkg = load_source(info.path, info.id)
                     except (ScreenError, PackageError) as e:
                         errors[info.id] = "; ".join(e.errors)
+                        continue
+                    if self._violations(info.id, pkg):
+                        # a stored secret would go to a host it was not saved for: the source waits for the user, whatever its manifest says
+                        self._confirm[info.id] = {"from": info.version, "version": ""}
+                        try:
+                            self._save_values()
+                        except OSError:
+                            log.error("could not record the pending confirmation of %s (it stays off until restart)", info.id)
+                        continue
+                    wanted[info.id] = (info, pkg)
             for pid in list(self._live):
                 if pid not in wanted or self._live[pid] != self._signature(*wanted[pid]):
                     reg.remove(f"ext.{pid}")
@@ -166,6 +258,7 @@ class SourceManager:
                     continue
                 try:
                     src = build_source(pkg, self._effective(pkg), fetch=self._fetch, now=self._now,
+                                       secret_keys=self._all_secret_keys(pid, pkg),
                                        **({"code_for_run": (lambda p=pid: self.store.code_for_run(p)),
                                            "timeout": self._code_timeout, "python": self._python} if pkg.kind == "code" else {}))
                     reg.add(src)
@@ -187,13 +280,14 @@ class SourceManager:
             d["error"] = e.errors[0]
             return d
         values = self._effective(pkg)
-        secrets = set(pkg.secret_keys)
+        secrets = self._all_secret_keys(info.id, pkg)
         if info.id in self._confirm:
             c = self._confirm[info.id]
             d["confirm"] = {"from": c["from"], "version": c["version"] or info.version, "sends_to": _destination(pkg, values)}
             d["enabled"] = False                    # whatever the store says: a source that waits for confirmation does not run
         d.update(kind=pkg.kind, interval=pkg.interval, provides=list(pkg.provides),
-                 settings_schema=[{k: v for k, v in s.items() if not (k == "default" and s.get("secret"))} for s in pkg.settings],
+                 settings_schema=[{**{k: v for k, v in s.items() if k != "default"}, "secret": True} if s["key"] in secrets
+                                  else dict(s) for s in pkg.settings],
                  settings={k: (("set" if v else "unset") if k in secrets else v) for k, v in values.items()})
         if pkg.kind != "code":
             try:
@@ -293,7 +387,10 @@ class SourceManager:
         if saved:
             keep = self._effective(pkg)
             self._values[pkg.id] = {k: v for k, v in saved.items() if k in keep and keep[k] == v}
-            self._secret_keys[pkg.id] = sorted(pkg.secret_keys)     # the new version's idea of which settings are secret
+            kept = set(self._values[pkg.id])
+            # what was stored as secret stays secret (a version cannot unflag it); records of values that are gone go with them
+            self._secret_keys[pkg.id] = sorted((set(self._secret_keys.get(pkg.id, ())) | set(pkg.secret_keys)) & (kept | set(pkg.secret_keys)))
+            self._pins[pkg.id] = {k: h for k, h in self._pins.get(pkg.id, {}).items() if k in kept}
             self._save_values()
 
     def _check_confirmed(self, pid: str) -> None:
@@ -318,12 +415,16 @@ class SourceManager:
                 raise PackageError(f"{pid}: the installed version is {installed}, not {version}")
             if self._enabled_count() >= MAX_ENABLED:
                 raise PackageError(f"at most {MAX_ENABLED} data sources can be on at once")
+            snap = self._snapshot()
             del self._confirm[pid]
             try:
+                pkg = load_source(self.store.get(pid).path, pid)
+                stored = [k for k in self._all_secret_keys(pid, pkg) if self._values.get(pid, {}).get(k)]
+                self._pin(pid, pkg, stored)          # the user saw where they go (the card says it): that is where they are pinned now
                 self._save_values()
                 info = self.store.enable(pid)
             except BaseException:
-                self._confirm[pid] = c
+                self._restore(snap)
                 raise
             self.sync()
             return self.view(info)
@@ -348,10 +449,26 @@ class SourceManager:
 
     def uninstall(self, pid: str) -> None:
         with self._lock:
-            self.store.uninstall(pid)
-            if (self._values.pop(pid, None) is not None) | (self._confirm.pop(pid, None) is not None) | (self._secret_keys.pop(pid, None) is not None):
-                self._save_values()
+            # Fail closed: the saved values go first. If the save fails nothing is removed; if the package removal fails the
+            # values are already gone. Either way no value is left behind for a later package with the same id.
+            snap = self._snapshot()
+            had = any([t.pop(pid, None) is not None for t in (self._values, self._confirm, self._secret_keys, self._pins)])   # (a list: every table)
+            try:
+                if had:
+                    self._save_values()
+                self.store.uninstall(pid)
+            except BaseException:
+                if had and not self._saved_is_wiped(pid):
+                    self._restore(snap)              # the wipe did not reach the disk: memory must match it
+                raise
             self.sync()
+
+    def _saved_is_wiped(self, pid: str) -> bool:
+        """True when the file on disk no longer holds values for `pid` (so memory must not bring them back)."""
+        try:
+            return pid not in json.loads((self.root / SETTINGS_FILE).read_text("utf-8")).get("values", {})
+        except (OSError, ValueError):
+            return False
 
     def set_settings(self, pid: str, patch) -> dict:
         """Change some settings. A secret set to "" is deleted. Raises PackageError; its text holds no setting value."""
@@ -370,28 +487,30 @@ class SourceManager:
             for k, v in patch.items():
                 if isinstance(v, str) and (len(v) > MAX_VALUE_CHARS or any(ord(c) < 32 or ord(c) == 127 for c in v)):
                     raise PackageError(f"settings.{k}: must be text of at most {MAX_VALUE_CHARS} characters without control characters")
+            snap = self._snapshot()
             mine = dict(self._values.get(pid, {}))
-            secrets = set(pkg.secret_keys)
-            old_keys = self._secret_keys.get(pid)
-            self._secret_keys[pid] = sorted(secrets)
+            recorded = set(self._secret_keys.get(pid, ())) | set(pkg.secret_keys)
+            pins = dict(self._pins.get(pid, {}))
+            typed = set()                                 # secrets the user is entering now: pinned to where the source sends them now
             for k, v in patch.items():
-                if k in secrets and v == "":
+                if k in recorded and v == "":
                     mine.pop(k, None)
+                    recorded.discard(k)
+                    pins.pop(k, None)
                 else:
                     mine[k] = v
-            old = self._values.get(pid)
+                    if k in recorded:
+                        typed.add(k)
             self._values[pid] = mine
+            self._secret_keys[pid] = sorted(recorded)
+            self._pins[pid] = pins
+            if pid not in self._confirm:                  # (a value never pinned has never been sent anywhere; not while an update waits)
+                typed |= {k for k in recorded if mine.get(k) and pins.get(k) == ""}
+            self._pin(pid, pkg, typed)
             try:
                 self._save_values()
             except OSError:
-                if old is None:
-                    self._values.pop(pid, None)
-                else:
-                    self._values[pid] = old
-                if old_keys is None:
-                    self._secret_keys.pop(pid, None)
-                else:
-                    self._secret_keys[pid] = old_keys
+                self._restore(snap)
                 raise
             self.sync()
             return self.view(info, pkg)

@@ -61,6 +61,11 @@ decky/src/         components/DataSources.tsx on the Settings page, api.ts, Appr
   Fail closed: because the upgraded id is only known after the zip is read, the marker is first written for **every** source that holds a secret, **before** `store.install`; afterwards the others are released. A pending marker also wins over the store's enabled flag in `sync()`, so a crash or a full disk at any step leaves the source off. A marker without a version confirms whatever version is installed.
   Which sources hold a secret comes from the stored values (with a record of which settings were secret when saved), not from loading the installed packages: one that no longer loads must not escape the prompt.
 - **Event length across DST:** whole days of an event are nominal and the part after them is exact time, in the event's own zone (RFC 5545 reading of DURATION), for the first instance and every later one.
+- **Pins (issue #12).** The upgrade prompt decided from what the *package* says about itself, so a v2 that declared the setting plain, or a failed uninstall, could still move a stored value. The root-cause fix keeps the decision with the stored value:
+  `settings.json` records per source `secret_keys` (grows; shrinks only when the user clears the value) and `pins` (setting key -> the host the value was saved for, written when the user types it or confirms an update).
+  `sync()` resolves the host a declarative source would send to with its current manifest and values; a stored secret whose pin differs makes the source wait for confirmation (same marker and card as an upgrade), regardless of the manifest. `set_settings`
+  pins only the keys the user typed (and keys never pinned because no host was known yet, when no update is pending), never old values. `confirm` pins what the user was shown. Files from before pins are pinned once to where the installed version sends them.
+- **Uninstall wipes first.** The values are removed and saved before the package files; a failed save aborts the uninstall (nothing half done), a failure after it leaves values wiped. Values of packages that are not installed are dropped at start.
 - **Accepted, documented limits:** no SSRF filtering (a LAN home server over https is a legitimate source), and an approved code source can read other sources' secrets and `host.json`.
 
 ### Poll pipeline

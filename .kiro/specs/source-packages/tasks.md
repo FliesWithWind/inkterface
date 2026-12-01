@@ -28,6 +28,8 @@ A task is checked when its code and tests exist and pass. Requirement numbers re
     - _Requirements: 5.1, 5.2, 5.3, 5.4_
   - [x] 4.3 `SourceManager`: settings file (0600), view with masked secrets, sync, 16-source cap (`test_ext_manager.py`)
     - _Requirements: 5.3, 5.6, 6.2, 6.3, 6.4, 6.5_
+  - [x] 4.4 Pin each stored secret to its host, a secret stays secret, fail-closed uninstall (`test_ext_pinning.py`, stateful property test `test_ext_pinning_pbt.py`)
+    - _Requirements: 6.6, 6.7, 6.8_
 - [x] 5. Screens
   - [x] 5.1 `requires_sources` and `ext.*` bindings in the validator (`test_ext_screens.py`)
     - _Requirements: 7.1, 7.2_

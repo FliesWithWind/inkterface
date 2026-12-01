@@ -91,6 +91,9 @@ that a bad source cannot break my panel.
 3. The system SHALL return `"set"` or `"unset"` instead of the value of a secret setting from every API call and SHALL remove exact copies of secret values, and their common encodings, from every error and warning, and SHALL NOT log them.
 4. WHEN the user sets a secret to an empty string, THEN the system SHALL delete it.
 5. WHEN a declarative source that has a saved secret is upgraded, THEN the system SHALL install the new version disabled, SHALL send no request with the saved secret, and SHALL enable it only after the user confirms the host it now sends the secret to.
+6. WHEN the user saves a secret setting, THEN the system SHALL pin it to the host the source sends it to, and SHALL NOT send it to any other host until the user confirms that host, whatever a later version of the package declares about the setting.
+7. A value that was stored as secret SHALL stay secret (masked, scrubbed, pinned) until the user clears it, even when a later version of the package declares the setting plain.
+8. WHEN a source is uninstalled, THEN the system SHALL delete its saved values before it removes the package, so that a failure at any point leaves no value for a later package with the same id; values of a package that is not installed SHALL be dropped at start.
 
 ### Requirement 7: Screens that use sources
 
