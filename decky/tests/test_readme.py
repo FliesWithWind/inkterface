@@ -52,7 +52,7 @@ def test_printables_url_matches_the_bom_and_is_not_a_placeholder():
 def test_section_order_and_unique_headings():
     assert len(H2) == len(set(H2))
     order = ["Build one", "Features", "Screenshots", "Hardware", "Install", "Quick start", "Screens and the Screen Store", "Docs",
-             "Contributing", "Security", "Support", "License and credits"]
+             "Contributing", "Security", "How it was built with Kiro", "Support", "License and credits"]
     assert H2 == order
 
 

@@ -27,7 +27,12 @@ Based on [Valve's original Inkterface](https://gitlab.steamos.cloud/SteamHardwar
 >
 > **Use at your own risk.** This is a hobby project, provided as is, with no warranty of any kind (see [LICENSE](LICENSE)). The author is not responsible for any damage to your Steam Machine, the display, the EE05 board, USB ports or any other hardware, or for any data loss, from building, flashing or using it.
 
-[Build one](#build-one) · [Features](#features) · [Screenshots](#screenshots) · [Hardware](#hardware) · [Install](#install) · [Quick start](#quick-start) · [Screens](#screens-and-the-screen-store) · [Docs](#docs) · [Contributing](#contributing) · [Security](#security) · [Support](#support) · [License](#license-and-credits)
+[Build one](#build-one) · [Features](#features) · [Screenshots](#screenshots) · [Hardware](#hardware) · [Install](#install) · [Quick start](#quick-start) · [Screens](#screens-and-the-screen-store) · [Docs](#docs) · [Contributing](#contributing) · [Security](#security) · [Built with Kiro](#how-it-was-built-with-kiro) · [Support](#support) · [License](#license-and-credits)
+
+> [!NOTE]
+> **Judging without the hardware?** The panel needs a Steam Machine and the EE05 parts, so the quickest look is the
+> demo video: <!-- DEMO_VIDEO_URL -->see the Devpost submission. You can also render every built-in screen with the host
+> PNG emulator and run the test suites from a fresh clone: [No hardware? Run it anyway](#no-hardware-run-it-anyway).
 
 ## Build one
 
@@ -100,7 +105,7 @@ The enclosure is a remix of [Valve's Inkterface case](https://gitlab.steamos.clo
 
 ## Install
 
-You need Decky Loader on the Steam Machine and a built panel.
+You need a Steam Machine with Decky Loader and a built panel: the EE05 board, the 5.83" panel and a USB data cable ([parts list](#parts-list)).
 
 1. **Flash the panel once** from a computer with [PlatformIO](https://platformio.org). Back up the stock firmware
    first. Steps and restore: [docs/flashing.md](docs/flashing.md). In short:
@@ -114,11 +119,35 @@ You need Decky Loader on the Steam Machine and a built panel.
 2. **Install the plugin.** Download `inkterface-plugin-<version>.zip` from the
    [releases](https://github.com/FliesWithWind/inkterface/releases) (tag `plugin-v*`). In Decky settings turn on
    **Developer mode**, then **Install plugin from ZIP file**.
+   To build the zip yourself instead (Python 3.14, Node, `g++`):
+
+   ```sh
+   decky/scripts/vendor.sh && decky/scripts/build_idle_render.sh
+   (cd decky && npx pnpm@9 install --frozen-lockfile && npx pnpm@9 build)
+   python3 decky/scripts/make_zip.py out/inkterface-decky.zip
+   ```
+
 3. **Plug the panel into a USB port** of the Steam Machine. The Inkterface page shows
    `Connected - firmware <version>` once the handshake passes.
 
 After the first flash, firmware updates come through the plugin (Firmware page, Install button). To update the
 plugin, install the newer zip the same way.
+
+### No hardware? Run it anyway
+
+The screens, the USB protocol, the dirty-rectangle diff and the update checks all run on a normal Linux computer. Needs
+Python 3.14, `git`, `g++` and Node. From a fresh clone:
+
+```sh
+git clone https://github.com/FliesWithWind/inkterface.git && cd inkterface
+decky/scripts/vendor.sh                      # fetches the pinned, sha256-checked Pillow (not in git)
+(cd decky/py_modules && python3 -m inkterface_core.screens.emulate --all ../screens --out out/)   # PNG of every built-in screen
+python3 -m pip install pytest && python3 -m pytest decky/tests -q                                 # protocol, diff, screens, OTA, firmware host tests
+(cd decky && npx pnpm@9 install --frozen-lockfile && npx pnpm@9 typecheck && npx pnpm@9 test)    # plugin UI
+```
+
+The PNGs are written to an `out` folder inside `decky/py_modules`. The firmware builds without a panel too (`cd firmware && pio run -e ee05`, see
+[CONTRIBUTING.md](CONTRIBUTING.md)), but flashing and the live panel need the hardware above.
 
 ## Quick start
 
@@ -138,6 +167,11 @@ A screen is a folder with a `screen.json` and optionally one `screen.py`.
   ([docs/screen-catalog.md](docs/screen-catalog.md)).
 * Format: [docs/screen-format.md](docs/screen-format.md). Packaging, approval and security:
   [docs/screen-packages.md](docs/screen-packages.md). Data you can bind to: [docs/data-sources.md](docs/data-sources.md).
+* **Halloween:** [Haunted Telemetry](https://github.com/FliesWithWind/inkterface-screens/tree/main/screens/haunted-telemetry)
+  is live CPU/GPU load and temperature, the game you are playing and the time, with bats, a jack-o'-lantern and cobwebs.
+  It is in the Screen Store: open the plugin's Screen Store page and install it.
+
+  <img src="https://raw.githubusercontent.com/FliesWithWind/inkterface-screens/main/screens/haunted-telemetry/preview.png" alt="Haunted Telemetry: the Halloween screen with bats, a jack-o'-lantern and cobwebs around the telemetry" width="400">
 * Try a screen with no panel and no Steam Machine, using the emulator (from the repo root):
 
   ```sh
@@ -179,6 +213,15 @@ New screens go to the [screens repository](https://github.com/FliesWithWind/inkt
 * **Report a vulnerability** with GitHub's private reporting: the Security tab, then **Report a vulnerability**.
   Full model and limits: [SECURITY.md](SECURITY.md).
 
+## How it was built with Kiro
+
+Inkterface was built with [Kiro Crew](https://kiro.dev), which runs on Kiro CLI. What Kiro worked from is in [`.kiro/`](.kiro/):
+
+* [`.kiro/specs/inkterface-v1/`](.kiro/specs/inkterface-v1/): requirements, design and a task list for v1. The task list marks what is done and what is still open.
+* [`.kiro/steering/`](.kiro/steering/): product, tech stack, project structure, testing, device safety and Decky UI rules.
+* [`.kiro/hooks/`](.kiro/hooks/): after edits, run the Python, frontend and firmware host tests, and check the file-size cap.
+* `decky/tests/test_kiro_dir.py` checks that these files stay well formed and that `.kiro/` is never gitignored.
+
 <!-- gen:support -->
 ## Support
 
@@ -190,15 +233,14 @@ Inkterface is free and open source. If it is useful to you, you can support its 
 ## License and credits
 
 * **Code:** MIT, see [LICENSE](LICENSE). Copyright (c) 2026 Valve Software for the original work, and Copyright (c) 2026
-  FliesWithWind for the USB + Decky stack.
+  Wojciech Żydecki (FliesWithWind) for the USB + Decky stack, the EE05 firmware and the screens.
 * **Case:** the EE05 remix is on Printables under CC BY-NC-SA 4.0 ([docs/hardware.md](docs/hardware.md#enclosure)).
 * **Valve:** the enclosure design, the icon and wordmark ([assets/valve/README.md](assets/valve/README.md)) and the
   PlatformIO layout come from [Valve's Inkterface](https://gitlab.steamos.cloud/SteamHardware/SteamMachine/inkterface)
   (MIT, Copyright (c) 2026 Valve Software). Valve's Bluetooth and Qt app and Feather firmware are not used here;
   [docs/references.md](docs/references.md) links them.
-* **Prior work and credits:** Inkterface builds on [Valve's open source Inkterface](https://gitlab.steamos.cloud/SteamHardware/SteamMachine/inkterface)
+* **Prior work and credits:** the only prior work is Valve's Inkterface and the third-party libraries below. Inkterface builds on [Valve's open source Inkterface](https://gitlab.steamos.cloud/SteamHardware/SteamMachine/inkterface)
   (MIT, 2026), which was written for an Adafruit Feather and drove the panel over Bluetooth from a Qt app. This project replaces that
   stack with USB, a Decky plugin and EE05 firmware. Third-party libraries are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
-* **Built with Kiro:** the specs, steering and hooks used to build this repository with Kiro are in [`.kiro/`](.kiro/).
 * **Third party:** Pillow (fetched at build time) and IBM Plex Mono, modified and renamed Inkterface Mono, under the
   SIL OFL. Full list: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
