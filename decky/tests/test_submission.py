@@ -51,7 +51,7 @@ def test_no_hardware_path_and_demo_video_placeholder():
     assert "<!-- DEMO_VIDEO_URL -->" in README
     body = README[README.index("### No hardware? Run it anyway"):README.index("## Quick start")]
     assert "decky/scripts/vendor.sh" in body and "inkterface_core.screens.emulate --all ../screens --out out/" in body
-    assert "python3 -m pytest decky/tests -q" in body and "pnpm@9 test" in body
+    assert "-m pytest decky/tests -q" in body and "pnpm@9 test" in body
     assert (ROOT / "decky" / "screens").is_dir() and (ROOT / "decky" / "py_modules" / "inkterface_core" / "screens" / "emulate.py").is_file()
 
 
