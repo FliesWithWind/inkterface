@@ -297,7 +297,7 @@ write them as flat keys:
 {
   "system.cpu.load": 42,
   "system.cpu.load.history": [31, 38, 44, 42],
-  "steam.now_playing": {"name": "Hades", "box_art_path": "art.png", "session_minutes": 83}
+  "steam.now_playing": {"name": "Crypt Crawler", "box_art_path": "art.png", "session_minutes": 83}
 }
 ```
 

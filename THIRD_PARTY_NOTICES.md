@@ -75,7 +75,7 @@ The enclosure is a remix of Valve's case (Valve's original design is MIT, see be
 
 The original Inkterface project (Bluetooth app, Feather firmware, CAD and hardware design) is copyright Valve Software
 and MIT licensed. The USB protocol, Decky plugin, EE05 firmware, release tooling and documentation added since are
-copyright FliesWithWind, under the same licence.
+copyright Wojciech Żydecki (FliesWithWind), under the same licence.
 
 ## Decky plugin template licence (BSD 3-Clause)
 

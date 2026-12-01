@@ -53,11 +53,11 @@ def load_tool():
 
 def test_dump_sources_offline_prints_json(tmp_path, capsys):
     steam = tmp_path / "Steam"
-    F.w(steam, "steamapps/appmanifest_730.acf", '"AppState" { "name" "Counter-Strike 2" }')
+    F.w(steam, "steamapps/appmanifest_730.acf", '"AppState" { "name" "Crypt Crawler" }')
     m = load_tool()
     assert m.main(["--steam-dir", str(steam), "--now-playing", "730", "--tz", "UTC"]) == 0
     out = json.loads(capsys.readouterr().out)
-    assert out["steam.now_playing"]["name"] == "Counter-Strike 2"
+    assert out["steam.now_playing"]["name"] == "Crypt Crawler"
     assert set(out["_meta"]["sources"]) == {"time", "system", "steam_local"}  # --live not given: no network sources
     assert "system.cpu.load.history" in out
 

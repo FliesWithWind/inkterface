@@ -5,3 +5,4 @@ sdkconfig.*
 __pycache__/
 *.pyc
 
+.venv/

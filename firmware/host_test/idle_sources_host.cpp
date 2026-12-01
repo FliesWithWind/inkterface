@@ -447,7 +447,7 @@ static void testSteamPersonal()
     CHECK(set.get(0, 5, 0).num > 9.9 && set.get(0, 5, 0).num < 10.1);  // 600 min = 10h
     CHECK(set.get(0, 6, 0).num == 2);                   // friends online
     CHECK(set.get(0, 7, 0).num == 1);                   // friends in-game
-    CHECK(strcmp(set.get(0, 8, 0).str, "Half-Life 3") == 0);  // recent[0]
+    CHECK(strcmp(set.get(0, 8, 0).str, "Moth Station 2") == 0);  // recent[0]
     CHECK(set.get(0, 9, 0).num > 1.9 && set.get(0, 9, 0).num < 2.1);  // 120 min = 2h
     CHECK(strcmp(set.get(0, 10, 0).str, "First Blood") == 0);  // achievement name (latest)
     CHECK(set.get(0, 11, 0).num == 2);                  // unlocked

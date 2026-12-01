@@ -29,8 +29,8 @@ def test_escape_sequences_and_windows_paths():
 
 
 def test_comments_bom_and_unquoted_tokens():
-    d = parse_vdf('\ufeff// header\n"AppState"\n{\n\t// inline\n\tappid 220\n\t"name" "Half-Life 2" // tail\n}\n')
-    assert d == {"AppState": {"appid": "220", "name": "Half-Life 2"}}
+    d = parse_vdf('\ufeff// header\n"AppState"\n{\n\t// inline\n\tappid 220\n\t"name" "Moth Station" // tail\n}\n')
+    assert d == {"AppState": {"appid": "220", "name": "Moth Station"}}
 
 
 def test_empty_and_whitespace_documents():

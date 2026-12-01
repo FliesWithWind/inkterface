@@ -15,7 +15,7 @@ Thanks for helping. The short version: small changes, every change ships with te
 ## Dev setup
 
 Needs Python 3.14 (what Decky ships; the vendored Pillow is the cp314 build) with `pip`, `g++` (firmware host
-tests are compiled and run by pytest), Node 20, and PlatformIO. `pnpm` is not required: use
+tests are compiled and run by pytest), Node 24 (vitest 5 does not start on Node 20), and PlatformIO. `pnpm` is not required: use
 `npx pnpm@9`.
 
 ```sh
