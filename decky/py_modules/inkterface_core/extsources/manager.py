@@ -12,8 +12,10 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import tempfile
 import threading
+import urllib.parse
 from pathlib import Path
 
 from ..packages import PackageError, PackageStore
@@ -50,6 +52,20 @@ def _write_private(path: Path, doc: dict) -> None:
         raise
 
 
+def _destination(pkg: SourcePackage) -> str:
+    """Where a declarative source sends its settings, for the user to read: the host of its address template."""
+    if pkg.kind == "code":
+        return "wherever its code sends them"
+    url = pkg.url
+    if url.startswith("{"):
+        key = re.match(r"\{settings\.([a-z][a-z0-9_]*)", url)
+        return f"the address in its “{key.group(1) if key else 'url'}” setting"
+    try:
+        return urllib.parse.urlsplit(re.sub(r"\{[^{}]*\}", "x", url)).hostname or "an address it sets"
+    except ValueError:
+        return "an address it sets"
+
+
 class SourceManager:
     def __init__(self, root: str | Path, *, fetch=https_fetch, package_fetch=package_fetch, now=None,
                  code_timeout: float = SOURCE_TIMEOUT_S, python: str | None = None):
@@ -61,10 +77,10 @@ class SourceManager:
         self._live: dict[str, tuple] = {}            # id -> signature of the source object in the registry
         self._objects: dict[str, ExtSource] = {}
         self._errors: dict[str, str] = {}            # id -> why it is enabled but not running
-        self._values = self._load_values()
+        self._values, self._confirm = self._load_values()
 
     # -- settings file ------------------------------------------------------------------------------------
-    def _load_values(self) -> dict[str, dict]:
+    def _load_values(self) -> tuple[dict[str, dict], dict[str, dict]]:
         f = self.root / SETTINGS_FILE
         try:
             doc = json.loads(f.read_text("utf-8"))
@@ -72,18 +88,21 @@ class SourceManager:
             if not isinstance(values, dict):
                 raise ValueError("'values' is not an object")
         except FileNotFoundError:
-            return {}
+            return {}, {}
         except (OSError, ValueError, KeyError, TypeError):   # the text is not logged: it may hold a secret
             log.error("%s unreadable; starting without saved source settings, old file kept as %s.bad", f, SETTINGS_FILE)
             try:
                 f.replace(f.with_name(SETTINGS_FILE + ".bad"))
             except OSError:
                 pass
-            return {}
-        return {k: dict(v) for k, v in values.items() if isinstance(k, str) and ID_RE.fullmatch(k) and isinstance(v, dict)}
+            return {}, {}
+        confirm = doc.get("confirm")
+        confirm = {k: {"from": str(v.get("from", "")), "version": str(v.get("version", ""))} for k, v in confirm.items()
+                   if isinstance(k, str) and ID_RE.fullmatch(k) and isinstance(v, dict)} if isinstance(confirm, dict) else {}
+        return {k: dict(v) for k, v in values.items() if isinstance(k, str) and ID_RE.fullmatch(k) and isinstance(v, dict)}, confirm
 
     def _save_values(self) -> None:
-        _write_private(self.root / SETTINGS_FILE, {"schema": 1, "values": self._values})
+        _write_private(self.root / SETTINGS_FILE, {"schema": 1, "values": self._values, "confirm": self._confirm})
 
     def _effective(self, pkg: SourcePackage) -> dict:
         """Defaults overlaid with the saved values. A saved value that no longer fits the (upgraded) schema is ignored."""
@@ -149,7 +168,7 @@ class SourceManager:
         """What the UI may see. Secret setting values become "set" / "unset"."""
         d = {"id": info.id, "name": info.name, "version": info.version, "author": info.author, "description": info.description,
              "enabled": info.enabled, "has_code": info.has_code, "code_sha256": info.code_sha256, "approved": info.approved,
-             "needs_approval": info.needs_approval, "kind": None, "interval": None, "provides": [], "settings_schema": [],
+             "needs_approval": info.needs_approval, "confirm": None, "kind": None, "interval": None, "provides": [], "settings_schema": [],
              "settings": {}, "missing_settings": [], "error": None, "warning": None}
         try:
             pkg = pkg or load_source(info.path, info.id)
@@ -158,6 +177,8 @@ class SourceManager:
             return d
         values = self._effective(pkg)
         secrets = set(pkg.secret_keys)
+        if info.id in self._confirm:
+            d["confirm"] = {**self._confirm[info.id], "sends_to": _destination(pkg)}
         d.update(kind=pkg.kind, interval=pkg.interval, provides=list(pkg.provides),
                  settings_schema=[{k: v for k, v in s.items() if not (k == "default" and s.get("secret"))} for s in pkg.settings],
                  settings={k: (("set" if v else "unset") if k in secrets else v) for k, v in values.items()})
@@ -186,6 +207,8 @@ class SourceManager:
                 out.append({"id": sid, "reason": "not installed"})
             elif i.needs_approval:
                 out.append({"id": sid, "reason": "needs approval"})
+            elif sid in self._confirm:
+                out.append({"id": sid, "reason": "needs confirmation"})
             elif not i.enabled:
                 out.append({"id": sid, "reason": "disabled"})
         return out
@@ -194,9 +217,28 @@ class SourceManager:
     def _enabled_count(self) -> int:
         return sum(1 for i in self.store.list() if i.enabled)
 
+    def _secret_holders(self) -> dict[str, str]:
+        """{id: installed version} of the sources that have a secret value saved."""
+        out = {}
+        for i in self.store.list():
+            try:
+                keys = load_source(i.path, i.id).secret_keys
+            except ScreenError:
+                continue
+            if any(self._values.get(i.id, {}).get(k) for k in keys):
+                out[i.id] = i.version
+        return out
+
     def install(self, source) -> dict:
+        """Install or upgrade. An upgrade of a declarative source that has a saved secret is installed OFF until the user
+        confirms: a new version may send the saved address or key somewhere else, and nothing else would tell them."""
         with self._lock:
+            holders = self._secret_holders()
             info = self.store.install(source)
+            if info.id in holders and not info.has_code:   # a code source asks for a new approval anyway
+                self._confirm[info.id] = {"from": holders[info.id], "version": info.version}
+                self.store.disable(info.id)
+                self._save_values()
             self._drop_stale_values(info)
             self.sync()
             return self.view(self.store.get(info.id))
@@ -209,8 +251,40 @@ class SourceManager:
             self._values[pkg.id] = {k: v for k, v in saved.items() if k in keep and keep[k] == v}
             self._save_values()
 
+    def _check_confirmed(self, pid: str) -> None:
+        if pid in self._confirm:
+            c = self._confirm[pid]
+            try:
+                where = _destination(load_source(self.store.get(pid).path, pid))
+            except (ScreenError, PackageError):
+                where = "an address it sets"
+            raise PackageError(f"{pid}: updated from {c['from']} to {c['version']} and it will send your saved settings to {where}; "
+                               "confirm it first")
+
+    def confirm(self, pid: str, version: str) -> dict:
+        """The user saw where the updated source sends their saved settings and agreed. Turns it on."""
+        with self._lock:
+            c = self._confirm.get(pid)
+            if c is None:
+                raise PackageError(f"{pid}: nothing to confirm")
+            if version != c["version"]:
+                raise PackageError(f"{pid}: the installed version is {c['version']}, not {version}")
+            if self._enabled_count() >= MAX_ENABLED:
+                raise PackageError(f"at most {MAX_ENABLED} data sources can be on at once")
+            del self._confirm[pid]
+            try:
+                self._save_values()
+                info = self.store.enable(pid)
+            except BaseException:
+                self._confirm[pid] = c
+                raise
+            self.sync()
+            return self.view(info)
+
     def set_enabled(self, pid: str, enabled: bool) -> dict:
         with self._lock:
+            if enabled:
+                self._check_confirmed(pid)
             if enabled and not self.store.get(pid).enabled and self._enabled_count() >= MAX_ENABLED:
                 raise PackageError(f"at most {MAX_ENABLED} data sources can be on at once")
             info = self.store.enable(pid) if enabled else self.store.disable(pid)
@@ -228,7 +302,7 @@ class SourceManager:
     def uninstall(self, pid: str) -> None:
         with self._lock:
             self.store.uninstall(pid)
-            if self._values.pop(pid, None) is not None:
+            if (self._values.pop(pid, None) is not None) | (self._confirm.pop(pid, None) is not None):
                 self._save_values()
             self.sync()
 

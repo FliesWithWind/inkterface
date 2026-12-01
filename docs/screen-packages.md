@@ -36,7 +36,7 @@ def render(canvas_size, data, settings):
 ```
 
 The result must be a **648x480, 1-bit** (`Image.new("1", ...)`) PNG. Anything else becomes an error screen.
-`print()` goes to the plugin log, not the panel. Rules for code packages:
+`print()` output is discarded: it never reaches the panel, and only the last lines of it appear in the error when the process crashes. Rules for code packages:
 
 - one file only: the code must be `screen.py`; any other `.py`, `.pyc`, `.pyd`, `.so`, `.dll`, `.dylib` or `.sh` is rejected
   (the user approves one hash, so there can be only one thing to hash)

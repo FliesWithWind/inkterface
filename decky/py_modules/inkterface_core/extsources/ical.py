@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import datetime as dt
 import re
+import time
 from dataclasses import dataclass, field
 
 from .. import tz as tzmod
@@ -26,6 +27,8 @@ MAX_EVENTS_SCANNED = 2000     # VEVENTs read from one feed
 MAX_LINES = 200_000
 MAX_STEPS = 20_000            # occurrences one series may walk through (a daily event is good for 54 years)
 MAX_ITER = MAX_STEPS * 7      # candidate dates one series may test (BYDAY and month-length rules skip some)
+TOTAL_STEPS = 200_000         # ... and ONE budget for the whole feed: the per-series caps alone multiply (2000 x 20000)
+TOTAL_SECONDS = 2.0           # wall clock for one parse_ical call; checked every 256 steps
 MAX_WARNINGS = 5
 _UTC = dt.timezone.utc
 _WEEKDAYS = {"MO": 0, "TU": 1, "WE": 2, "TH": 3, "FR": 4, "SA": 5, "SU": 6}
@@ -36,6 +39,22 @@ _LINES = re.compile(r"\r\n|\n|\r")
 _CTRL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 _ESC = re.compile(r"\\(.)")
 _SUPPORTED_RRULE = {"FREQ", "INTERVAL", "COUNT", "UNTIL", "BYDAY", "WKST", "BYMONTHDAY", "BYMONTH"}
+
+
+class _Budget:
+    """Work one parse_ical call may do in total. When it is spent, recurring events stop expanding and the feed's warning says so."""
+
+    def __init__(self, steps: int, seconds: float):
+        self.left, self.deadline, self.n, self.exhausted = steps, time.monotonic() + seconds, 0, False
+
+    def tick(self) -> bool:
+        if self.exhausted:
+            return False
+        self.left -= 1
+        self.n += 1
+        if self.left <= 0 or ((self.n & 255) == 0 and time.monotonic() > self.deadline):
+            self.exhausted = True
+        return not self.exhausted
 
 
 class IcalError(ValueError):
@@ -167,25 +186,38 @@ def _add_months(day: dt.date, months: int, dom: int) -> dt.date | None:
         return None
 
 
-def _series(first: dt.date, rule: dict):
-    """Dates of a recurrence rule, in order, starting with `first` itself. Long: the caller stops it. OverflowError past year 9999."""
+def _series(first: dt.date, rule: dict, budget: _Budget, skip_to: dt.date | None = None):
+    """Dates of a recurrence rule, in order, starting with `first` itself. Long: the caller stops it, or the shared `budget`
+    does (every candidate date costs one tick). `skip_to` jumps over the part of the series that ends before that date;
+    only valid without COUNT (COUNT has to count from the start). OverflowError past year 9999."""
     freq, step = rule["freq"], rule["interval"]
+    skip = skip_to is not None and skip_to > first
     if freq == "DAILY":
-        for k in range(MAX_ITER):
+        k0 = max(0, (skip_to - first).days // step - 1) if skip else 0
+        for k in range(k0, k0 + MAX_ITER):
+            if not budget.tick():
+                return
             d = first + dt.timedelta(days=k * step)
             if rule["days"] is None or d.weekday() in rule["days"]:
                 yield d
     elif freq == "WEEKLY":
         days = rule["days"] or [first.weekday()]
         monday = first - dt.timedelta(days=first.weekday())
-        for k in range(MAX_ITER):
+        k0 = max(0, (skip_to - monday).days // 7 // step - 1) if skip else 0
+        for k in range(k0, k0 + MAX_ITER):
             for wd in days:
+                if not budget.tick():
+                    return
                 d = monday + dt.timedelta(days=wd, weeks=k * step)
                 if d >= first:
                     yield d
     else:
-        for k in range(MAX_ITER):
-            d = _add_months(first, k * step * (12 if freq == "YEARLY" else 1), first.day)
+        per = step * (12 if freq == "YEARLY" else 1)
+        k0 = max(0, ((skip_to.year - first.year) * 12 + skip_to.month - first.month) // per - 1) if skip else 0
+        for k in range(k0, k0 + MAX_ITER):
+            if not budget.tick():
+                return
+            d = _add_months(first, k * per, first.day)
             if d is not None:
                 yield d
 
@@ -221,6 +253,11 @@ class _Ev:
     cancelled: bool
 
 
+def _plus(when: dt.datetime, td: dt.timedelta) -> dt.datetime:
+    """`when` plus an exact amount of time: across a daylight-saving change the wall clock moves by the missing or extra hour."""
+    return (when.astimezone(_UTC) + td).astimezone(when.tzinfo)
+
+
 def _key(v):
     """Comparable identity of an occurrence start (RECURRENCE-ID, EXDATE): the instant, or the date."""
     return v.astimezone(_UTC) if isinstance(v, dt.datetime) else v
@@ -246,7 +283,7 @@ def _build(props, default_tz, warn):
                 end = None   # a date end for a timed start (or the reverse) is a broken event: treat as no end
         elif "DURATION" in by:
             td = _parse_duration(by["DURATION"][0][1])
-            end = start + (dt.timedelta(days=max(td.days + bool(td.seconds), 1)) if all_day else td)
+            end = start + dt.timedelta(days=max(td.days + bool(td.seconds), 1)) if all_day else _plus(start, td)
         if end is None:
             end = start + dt.timedelta(days=1) if all_day else start
         if end < start:
@@ -279,11 +316,11 @@ def _build(props, default_tz, warn):
                exdates=exdates, rec_id=rec_id, cancelled=status == "CANCELLED")
 
 
-def _occurrences(ev: _Ev, now: dt.datetime, horizon: dt.datetime, tz, warn, skip: set, limit: int):
+def _occurrences(ev: _Ev, now: dt.datetime, horizon: dt.datetime, tz, warn, skip: set, limit: int, budget: _Budget):
     """(start, end) of the occurrences of `ev` that have not ended at `now` and begin before `horizon`; at most `limit`."""
     all_day = not isinstance(ev.start, dt.datetime)
     today = now.astimezone(tz).date()
-    length = ev.end - ev.start
+    length = ev.end - ev.start if all_day else ev.end.astimezone(_UTC) - ev.start.astimezone(_UTC)   # real time, not wall clock
 
     def live(s, e):
         if all_day:
@@ -306,7 +343,10 @@ def _occurrences(ev: _Ev, now: dt.datetime, horizon: dt.datetime, tz, warn, skip
     first = ev.start if all_day else ev.start.replace(tzinfo=None).date()
     wall = None if all_day else ev.start.replace(tzinfo=None).time()
     n = steps = 0
-    for day in _series(first, rule):
+    # without COUNT the part of the series that is over before today (less the event's length) need not be walked
+    back = length if all_day else length + dt.timedelta(days=1)
+    from_day = None if rule["count"] is not None else ((today if all_day else now.astimezone(zone).date()) - back - dt.timedelta(days=1))
+    for day in _series(first, rule, budget, from_day):
         steps += 1
         if steps > MAX_STEPS:
             warn("a repeating event is too long to expand, showing what could be")
@@ -315,7 +355,7 @@ def _occurrences(ev: _Ev, now: dt.datetime, horizon: dt.datetime, tz, warn, skip
         if (until is not None and s > until) or (rule["count"] is not None and n >= rule["count"]) or early(s):
             break
         n += 1
-        e = s + length
+        e = s + length if all_day else _plus(s, length)
         if _key(s) not in skip and live(s, e):
             out.append((s, e))
             if len(out) >= limit:
@@ -334,6 +374,7 @@ def parse_ical(text: str, now: dt.datetime, tz: dt.tzinfo, max_events: int = 5) 
     if now.tzinfo is None:
         raise ValueError("now must be timezone-aware")
     warn = _Warn()
+    budget = _Budget(TOTAL_STEPS, TOTAL_SECONDS)
     horizon = now + dt.timedelta(days=HORIZON_DAYS)
     props: list | None = None
     nested = 0
@@ -371,9 +412,12 @@ def parse_ical(text: str, now: dt.datetime, tz: dt.tzinfo, max_events: int = 5) 
             continue
         skip = ev.exdates | (overridden.get(ev.uid, set()) if ev.rec_id is None else set())
         try:
-            found += [(s, e, ev) for s, e in _occurrences(ev, now, horizon, tz, warn, skip, max_events)]
+            found += [(s, e, ev) for s, e in _occurrences(ev, now, horizon, tz, warn, skip, max_events, budget)]
         except (ArithmeticError, ValueError, IndexError):   # dates near year 1 / 9999, a zone file that cannot answer
             warn("an event with out-of-range dates was skipped")
+
+    if budget.exhausted:
+        warn("the feed has too many repeating events to expand in time: some repeats may be missing")
 
     def order(item):
         s = item[0]

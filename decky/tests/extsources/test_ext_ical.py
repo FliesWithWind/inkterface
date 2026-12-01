@@ -240,3 +240,78 @@ def test_warnings_are_capped_and_deduplicated():
 def test_now_must_be_aware():
     with pytest.raises(ValueError):
         parse_ical(ics(), dt.datetime(2026, 12, 1), BERLIN)
+
+
+# ---- the shared work budget (review: iCal CPU amplification) -------------------------------------------------------
+def test_a_crafted_feed_cannot_keep_the_cpu_busy():
+    """2000 daily series from 1970 with a huge COUNT (so nothing can be skipped): 40 s of CPU before the shared budget."""
+    import time
+    body = ["UID:%d\nSUMMARY:e%d\nDTSTART:19700101T100000Z\nDTEND:19700101T110000Z\nRRULE:FREQ=DAILY;COUNT=99999" % (i, i) for i in range(2000)]
+    body.insert(0, "UID:ok\nSUMMARY:plain\nDTSTART:20261203T100000Z\nDTEND:20261203T110000Z")
+    text = ics(*body)
+    assert len(text) < 300_000
+    t = time.process_time()
+    res = run(text, n=5)
+    assert time.process_time() - t < 6.0
+    assert any("too many repeating events" in w for w in res.warnings)
+    assert 0 < len(res.events) <= 5                               # what was computed is published
+    assert "plain" in titles(run(text, n=50))                      # and a plain event is never lost to the budget
+
+
+def test_the_budget_is_shared_by_all_series_and_spares_plain_events(monkeypatch):
+    from inkterface_core.extsources import ical
+    monkeypatch.setattr(ical, "TOTAL_STEPS", 50)
+    body = ["UID:%d\nSUMMARY:r%d\nDTSTART:20261201T100000Z\nRRULE:FREQ=DAILY;COUNT=500" % (i, i) for i in range(20)]
+    body.append("UID:p\nSUMMARY:plain\nDTSTART:20270601T100000Z")
+    res = run(ics(*body), n=500)
+    assert "plain" in titles(res)                                  # a single event costs nothing
+    assert sum(t.startswith("r") for t in titles(res)) <= 50       # all the series together stay inside the 50 steps
+    assert any("too many repeating events" in w for w in res.warnings)
+
+
+def test_the_wall_clock_deadline_stops_the_expansion_too(monkeypatch):
+    from inkterface_core.extsources import ical
+    import types
+    t = iter(range(0, 10_000, 3))
+    monkeypatch.setattr(ical, "time", types.SimpleNamespace(monotonic=lambda: next(t)))   # every look at the clock is 3 s later than the last
+    monkeypatch.setattr(ical, "TOTAL_SECONDS", 2.0)
+    res = run(ics("UID:1\nSUMMARY:x\nDTSTART:20261201T100000Z\nRRULE:FREQ=DAILY;COUNT=99999"), n=400)
+    assert any("too many repeating events" in w for w in res.warnings)
+    assert 0 < len(res.events) <= 256                                # stopped at the first look at the clock (every 256 steps)
+
+
+def test_a_realistic_calendar_is_not_cut():
+    """300 weekly and daily series that began years ago: the walk starts near today, so the budget is nowhere near spent."""
+    body = ["UID:%d\nSUMMARY:w%d\nDTSTART:20150105T100000Z\nDTEND:20150105T110000Z\nRRULE:FREQ=WEEKLY;BYDAY=MO,WE" % (i, i) for i in range(200)]
+    body += ["UID:d%d\nSUMMARY:d%d\nDTSTART;VALUE=DATE:20180101\nRRULE:FREQ=DAILY;INTERVAL=3" % (i, i) for i in range(100)]
+    res = run(ics(*body), n=5)
+    assert res.warnings == [] and len(res.events) == 5
+
+
+@pytest.mark.parametrize("rule", ["FREQ=DAILY", "FREQ=DAILY;INTERVAL=3;BYDAY=MO,FR", "FREQ=WEEKLY;INTERVAL=2;BYDAY=TU,SA", "FREQ=MONTHLY;INTERVAL=5",
+                                  "FREQ=YEARLY;INTERVAL=2", "FREQ=WEEKLY;UNTIL=20270105"])
+def test_jumping_over_the_past_gives_the_same_events_as_walking_all_of_it(rule, monkeypatch):
+    from inkterface_core.extsources import ical
+    text = ics(f"UID:1\nSUMMARY:s\nDTSTART:20090303T080000Z\nDTEND:20090303T230000Z\n" + f"RRULE:{rule}")
+    fast = run(text, n=8)
+    monkeypatch.setattr(ical._Budget, "tick", lambda self: True)
+    orig = ical._series
+    monkeypatch.setattr(ical, "_series", lambda first, rl, budget, skip_to=None: orig(first, rl, budget, None))   # never skip
+    slow = run(text, n=8)
+    assert fast.events == slow.events and fast.events
+
+
+# ---- daylight saving: an event keeps its REAL length (review) -----------------------------------------------------------
+def test_a_recurring_event_that_spans_the_spring_forward_hour_ends_at_the_right_instant():
+    # 01:30 to 03:30 is two real hours on an ordinary Sunday; on 2027-03-28 (02:00 -> 03:00 in Berlin) it must still be two real hours
+    text = ics("UID:1\nSUMMARY:night\nDTSTART;TZID=Europe/Berlin:20270321T013000\nDTEND;TZID=Europe/Berlin:20270321T033000\nRRULE:FREQ=WEEKLY;COUNT=3")
+    res = run(text, now=dt.datetime(2027, 3, 20, tzinfo=UTC), n=3)
+    assert [(e["start"], e["end"]) for e in res.events] == [
+        ("2027-03-21T01:30:00+01:00", "2027-03-21T03:30:00+01:00"),
+        ("2027-03-28T01:30:00+01:00", "2027-03-28T04:30:00+02:00"),      # two real hours: 00:30Z to 02:30Z
+        ("2027-04-04T01:30:00+02:00", "2027-04-04T03:30:00+02:00")]
+
+
+def test_duration_is_exact_time_across_the_change():
+    res = run(ics("UID:1\nSUMMARY:x\nDTSTART;TZID=Europe/Berlin:20270328T013000\nDURATION:PT2H"), now=dt.datetime(2027, 3, 20, tzinfo=UTC))
+    assert res.events[0]["end"] == "2027-03-28T04:30:00+02:00"

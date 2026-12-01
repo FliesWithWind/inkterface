@@ -11,7 +11,7 @@ def test_every_callable_is_documented():
     tree = ast.parse((DECKY / "main.py").read_text())
     cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "Plugin")
     public = [n.name for n in cls.body if isinstance(n, ast.AsyncFunctionDef) and not n.name.startswith("_")]
-    assert len(public) == 37   # + catalog_*; + search_places, locate_by_ip, resolve_steam_id, steam_profile, test_steam_key, wifi_current; + the six data source callables
+    assert len(public) == 38   # + catalog_*; + search_places, locate_by_ip, resolve_steam_id, steam_profile, test_steam_key, wifi_current; + the seven data source callables
     for name in public:
         assert f"`{name}`" in DOC, name
 

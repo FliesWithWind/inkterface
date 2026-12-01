@@ -5,7 +5,7 @@
 import { ButtonItem, ConfirmModal, DialogButton, Focusable, PanelSectionRow, TextField, ToggleField, showModal } from "@decky/ui";
 import { useState } from "react";
 import { FaDatabase, FaDownload } from "react-icons/fa";
-import { SettingDef, SettingValue, SourceInfo, approveSource, importSource, listSources, setSourceEnabled, setSourceSettings, uninstallSource } from "../api";
+import { SettingDef, SettingValue, SourceInfo, approveSource, confirmSource, importSource, listSources, setSourceEnabled, setSourceSettings, uninstallSource } from "../api";
 import { useAction, useLoad } from "../hooks";
 import { ApprovalDialog } from "./ApprovalDialog";
 import { CardState, ConnectionCard } from "./ConnectionCard";
@@ -20,6 +20,7 @@ const KIND: Record<string, string> = { http_json: "Web API (JSON)", ical: "Calen
 /** What the card header says. Errors and approval come first: they are what the user has to act on. */
 export function sourceState(s: SourceInfo): CardState {
   if (s.error) return { tone: "error", label: "Error", detail: s.error };
+  if (s.confirm) return { tone: "warn", label: "Needs confirmation", detail: `Updated to ${s.confirm.version}. It sends your saved settings to ${s.confirm.sends_to}.` };
   if (s.needs_approval) return { tone: "warn", label: "Needs approval", detail: "It runs code. Review it before it can run." };
   if (!s.enabled) return { tone: "muted", label: "Off", detail: "Screens that use it show blanks." };
   if (s.missing_settings.length > 0) return { tone: "warn", label: "Needs setup", detail: `Set ${s.missing_settings.join(", ")} below.` };
@@ -55,12 +56,18 @@ function SourceCard({ s, act, open, onToggle }: { s: SourceInfo; act: Act; open:
       {s.warning && !s.error && <Note>{s.warning}</Note>}
       <ToggleField
         label="Enabled"
-        description={s.needs_approval ? "Approve the code first." : "Off stops fetching and removes its values from the screens."}
+        description={s.needs_approval ? "Approve the code first." : s.confirm ? "Confirm the update first." : "Off stops fetching and removes its values from the screens."}
         checked={s.enabled}
-        disabled={act.busy || s.needs_approval || s.kind === null}
+        disabled={act.busy || s.needs_approval || s.confirm !== null || s.kind === null}
         onChange={(v) => { void act.run(setSourceEnabled(s.id, v)); }}
       />
       {s.needs_approval && <ButtonItem layout="below" disabled={act.busy} onClick={review}>Review and approve</ButtonItem>}
+      {s.confirm && (
+        <>
+          <Note>{`Updated from ${s.confirm.from} to ${s.confirm.version}. This version sends your saved address or key to ${s.confirm.sends_to}. It stays off until you confirm that this is right.`}</Note>
+          <ButtonItem layout="below" disabled={act.busy} onClick={() => { void act.run(confirmSource(s.id, s.confirm!.version)); }}>Confirm and turn on</ButtonItem>
+        </>
+      )}
       {plain.length > 0 && <SettingForm screenId={s.id} schema={plain} values={plainValues} onSave={save} savedNote="Saved. The source uses it from its next update." />}
       {secrets.map((d) => (
         <SecretField
@@ -109,8 +116,8 @@ export function DataSources({ devMode }: { devMode: boolean }) {
           key={s.id}
           s={s}
           act={act}
-          open={open[s.id] ?? (s.needs_approval || s.missing_settings.length > 0 || !!s.error)}
-          onToggle={() => setOpen((o) => ({ ...o, [s.id]: !(o[s.id] ?? (s.needs_approval || s.missing_settings.length > 0 || !!s.error)) }))}
+          open={open[s.id] ?? (s.needs_approval || !!s.confirm || s.missing_settings.length > 0 || !!s.error)}
+          onToggle={() => setOpen((o) => ({ ...o, [s.id]: !(o[s.id] ?? (s.needs_approval || !!s.confirm || s.missing_settings.length > 0 || !!s.error)) }))}
         />
       ))}
       {devMode && (

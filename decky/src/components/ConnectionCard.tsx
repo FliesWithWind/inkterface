@@ -8,7 +8,7 @@ import { Badge, Tone } from "./ui";
 
 export interface CardState {
   tone: Tone;
-  label: "Connected" | "Set" | "Not set" | "Error" | "On" | "Off" | "Needs setup" | "Needs approval";
+  label: "Connected" | "Set" | "Not set" | "Error" | "On" | "Off" | "Needs setup" | "Needs approval" | "Needs confirmation";
   detail: string;
 }
 

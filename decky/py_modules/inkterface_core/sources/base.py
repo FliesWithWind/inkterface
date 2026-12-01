@@ -298,7 +298,7 @@ class Registry:
     def _launch(self, slot: _Slot) -> None:
         t = threading.Thread(target=self._run, args=(slot,), name=f"src-{slot.source.name}", daemon=True)
         t.start()
-        self._threads.append(t)
+        self._threads = [x for x in self._threads if x.is_alive()] + [t]   # removed sources leave dead threads behind
 
     def _run(self, slot: _Slot) -> None:
         while not self._stop.is_set() and not slot.dead:

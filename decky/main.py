@@ -158,6 +158,9 @@ class Plugin:
     async def approve_source(self, source_id, version, sha256):
         return await self._call("approve_source", source_id, version, sha256, events=("sources_changed", "screens_changed"))
 
+    async def confirm_source(self, source_id, version):
+        return await self._call("confirm_source", source_id, version, events=("sources_changed", "screens_changed"))
+
     async def set_source_settings(self, source_id, values):
         return await self._call("set_source_settings", source_id, values, events=("sources_changed",))
 

@@ -11,7 +11,7 @@ A task is checked when its code and tests exist and pass. Requirement numbers re
   - [x] 2.1 JSONPath subset (`jsonpath.py`, `test_ext_jsonpath.py`, `test_ext_pbt.py`)
     - _Requirements: 2.2_
   - [x] 2.2 iCalendar parser with time zones and RRULE (`ical.py`, `test_ext_ical.py`, `test_ext_pbt.py`)
-    - _Requirements: 2.3, 2.4, 2.5, 2.6, 2.7_
+    - _Requirements: 2.3, 2.4, 2.5, 2.6, 2.7, 2.9_
   - [x] 2.3 `HttpJsonSource` and `IcalSource`, https-only fetch with caps, unconfigured handling (`test_ext_sources.py`, `test_ext_fetch.py`)
     - _Requirements: 2.1, 2.8, 5.5_
 - [x] 3. Code tier
@@ -27,7 +27,7 @@ A task is checked when its code and tests exist and pass. Requirement numbers re
   - [x] 4.2 `Registry.add` on a running registry and `Registry.remove`; stale, backoff, watch (`test_ext_sources.py`)
     - _Requirements: 5.1, 5.2, 5.3, 5.4_
   - [x] 4.3 `SourceManager`: settings file (0600), view with masked secrets, sync, 16-source cap (`test_ext_manager.py`)
-    - _Requirements: 5.3, 5.6, 6.2, 6.3, 6.4_
+    - _Requirements: 5.3, 5.6, 6.2, 6.3, 6.4, 6.5_
 - [x] 5. Screens
   - [x] 5.1 `requires_sources` and `ext.*` bindings in the validator (`test_ext_screens.py`)
     - _Requirements: 7.1, 7.2_

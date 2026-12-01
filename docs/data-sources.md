@@ -74,9 +74,10 @@ tests inject fakes, the default is `urllib_fetch` (http/https only, 8 MB cap).
 * Every key is published as **`ext.<id>.<key>`** and only keys the package lists (`provides`, or derived from `fields` / the `ical` kind). A package cannot write any other snapshot key; keys match `[a-z][a-z0-9_]*`;
   the serialized output of one poll is at most 64 KiB.
 * They can be added and removed while the registry runs (`Registry.add` on a running registry starts the thread, `Registry.remove(name)` ends it), so enabling a source does not reset the others' history.
+* An `ical` source has one shared work budget for expanding repeating events (200000 steps, 2 s per update); see [source-packages.md](source-packages.md#kind-ical-a-calendar-feed).
 * Failed polls back off up to one hour (built-in sources: 15 minutes), because a calendar or API is polled every few minutes at most.
 * Network: https only, redirects included, 2 MiB, 15 s, through the injectable `fetch(url, timeout) -> bytes` (`extsources/fetch.py`, raising `FetchError`, whose text never holds the address).
-  Setting values never enter the snapshot, and secret ones are removed from every error text.
+  Setting values never enter the snapshot, and an exact copy of a secret one (and its usual encodings) is removed from every error text and warning.
 * `_meta.sources["ext.<id>"].warning` carries what the source reports ("not configured: set url", "no value for: temp", a calendar's unsupported repeat rule).
 
 ## Paths

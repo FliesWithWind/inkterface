@@ -26,6 +26,8 @@ def test_limits_in_the_doc_match_the_code():
     assert M.MAX_ENABLED == 16 and "at most **16**" in DOC
     assert F.MAX_BYTES == 2 * MiB and F.DEFAULT_TIMEOUT_S == 15.0 and "2 MiB" in DOC and "15 s" in DOC
     assert MAX_FIELDS == 32 and "At most 32 output keys" in DOC
+    from inkterface_core.extsources import ical
+    assert ical.TOTAL_STEPS == 200_000 and ical.TOTAL_SECONDS == 2.0 and "200000 recurrence steps and 2 s" in DOC
     assert SB.MEMORY_MB == 512 and "memory 512 MB" in DOC and SB.MAX_RESPONSE_BYTES == MiB and "1 MiB" in DOC
 
 
@@ -38,7 +40,8 @@ def test_every_ical_output_key_is_documented():
 
 def test_doc_covers_security_model_and_workflow():
     for needle in ("not a sandbox", "sha256", "requires_sources", "--source-data", "make_package.py", "ext.<source id>", "secret", "0600",
-                   "RRULE", "Not supported", "VTIMEZONE", "Developer mode", "follow-up", "revoke"):
+                   "RRULE", "Not supported", "VTIMEZONE", "Developer mode", "follow-up", "revoke", "Integrate calendar",
+                   "no SSRF filtering", "every other source's saved secrets", "Needs confirmation"):
         assert needle in DOC, needle
 
 

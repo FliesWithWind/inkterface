@@ -20,14 +20,19 @@ Working examples: `decky/examples/ical-calendar/` (declarative, a calendar feed)
 
 1. Turn on **Settings, Developer mode** (importing a zip or link is a developer feature; sources in the Screen Store are a planned follow-up).
 2. **Settings, Data sources**: type the path of the `.zip` or an `https://` link under *Data source* and press **Import**.
-3. Open the source's card and fill in its settings. Example, a Google Calendar: in Google Calendar open *Settings*, pick the calendar, copy **Secret address in iCal format**,
-   and paste it as *iCal address*. Optionally set your *Time zone* (`Europe/Berlin`); empty uses this machine's.
+3. Open the source's card and fill in its settings. Example, a Google Calendar: in Google Calendar on a computer open *Settings*, under *Settings for my calendars* pick the calendar, open **Integrate calendar**,
+   copy **Secret address in iCal format** and paste it as *iCal address*. Anyone with that address can read the calendar: do not share it, and use *Reset* there if it leaks. Not every calendar has one:
+   a Google Workspace admin can switch secret addresses off, and family calendars have none (then use another calendar of yours, or a feed from a different provider). Optionally set your *Time zone*
+   (`Europe/Berlin`); empty uses this machine's.
 4. Install the screen that uses it (for example *Calendar*, which lists `ical-calendar` as a required source) and add it to your rotation.
 
 A screen whose source is missing, off or not approved shows a **Needs data source** badge and says which source and why. The screen still draws, with `--` where a value is missing.
 
 The card header says what the source is doing: **On**, **Off**, **Needs setup** (a setting it needs is empty: it makes no request), **Needs approval** (code source) or **Error**.
 **Enabled** turns it off and on; at most **16** sources can be on at once. **Uninstall** also deletes its saved settings.
+
+**Upgrades.** Upgrading a declarative source that has a **saved secret** (an address or an API key) installs the new version **off**, and the card says *Needs confirmation* and **to which host** it now sends
+your saved settings. A new version could point the same setting somewhere else, so nothing is sent until you press **Confirm and turn on**. Without a saved secret an upgrade just keeps running. Code sources ask for approval again on every upgrade anyway.
 
 **Your address and keys stay private.** A setting a package marks as secret (a calendar address, an API key) is stored in `sources/settings.json` in the plugin's settings
 folder with mode `0600`, is never shown again (the UI only says *saved* or *not set*), is never returned by any call, never put into the data snapshot, never written to the log and
@@ -116,7 +121,8 @@ Occurrences keep their wall-clock time across daylight saving. Recurrences are e
 
 **Not supported** (the event shows its **first occurrence only** and the source's warning names the part): `FREQ` HOURLY and shorter, `BYSETPOS`, ordinal `BYDAY` (`2MO`, `-1FR`), `BYMONTHDAY` or `BYMONTH` other than the
 start's own, `BYYEARDAY`, `BYWEEKNO`, `BYHOUR` / `BYMINUTE` / `BYSECOND`, a `WKST` other than `MO`, `RDATE`. `VTIMEZONE` blocks are ignored: a `TZID` that is not an IANA name (Outlook's `W. Europe Standard Time`) falls back to
-the source's zone with a warning. A broken event is skipped with a warning; text that is not an iCalendar fails the poll. At most 2000 events and 200000 lines are read.
+the source's zone with a warning. A broken event is skipped with a warning; text that is not an iCalendar fails the poll. At most 2000 events and 200000 lines are read, and **one shared work budget** covers the whole feed (200000 recurrence steps and 2 s of wall clock per update): when a feed has more repeating events than that, the
+ones expanded so far are published and the source's warning says *the feed has too many repeating events to expand in time*. A series without `COUNT` is not walked from its first date, only from near today, so ordinary calendars never get near the budget.
 
 ### Kind `code`: `source.py`
 
@@ -136,7 +142,7 @@ def poll(settings, now):
 - Runs in the **same guarded child process as `screen.py`** (`python -I`, empty environment, `setrlimit` caps, 1 MiB answer cap), once per `interval`, with a **20 s** timeout. The result goes through JSON
   in the child, so it can only be JSON. Raise an exception to report a failed poll: the host keeps the old values, marks them stale after 3 intervals and drops them after 10, and backs off.
 - One file only: any other `.py`, `.pyc`, `.pyd`, `.so`, `.dll`, `.dylib` or `.sh` in the package is refused. Standard library only (Pillow is available but you will not need it).
-- `print()` goes to the plugin log, not the data. Do not print secrets.
+- `print()` goes nowhere useful: the child's output is discarded, and only the last lines of it are put in the error text when the process crashes. It never reaches the data. Do not print secrets; log nothing you would not show on screen.
 
 ### Output limits (all kinds)
 
@@ -194,7 +200,8 @@ installed from a zip in Developer mode.
 | Runs author code | **no** | only after the user approved the exact sha256; re-hashed before every poll; a change revokes it |
 | Where its values go | `ext.<id>.<key>` only; built-in keys cannot be overwritten, keys are validated | same wrapper |
 | Network | https only (redirects included), 2 MiB, 15 s, through one injectable `fetch`; the address is never put in an error | **full network as the plugin user**, see below |
-| Secret settings | `0600` file, never in the snapshot, API, logs or errors (raw and percent-encoded forms removed) | same; the code itself receives them |
+| Secret settings | `0600` file, never in the snapshot or the API; an exact copy of the value (and its percent, form, JSON and base64 encodings, and the path / token part of an address) is removed from errors and warnings; fixed error texts never contain the address | same removal; the code itself receives them |
+| Upgrades | a new version of a source with a saved secret is off until the user confirms where it now sends it | new approval of the exact code |
 | Resources | one thread per source, 16 sources at most, 64 KiB output, backoff on failure | timeout 20 s, memory 512 MB, CPU, file size, no fork, few file descriptors, 1 MiB answer |
 
 ### What it does NOT do
@@ -205,8 +212,12 @@ network and look at anything the user can. It **can** send a secret setting (or 
 - the network limits of the declarative tier (https only, size cap) do **not** apply to `source.py`
 - no filesystem or network isolation (no chroot, namespaces, seccomp or Landlock); `RLIMIT_NPROC` is not enforced for root; the memory limit is not enforced on macOS
 - the approval is a hash of one file: it proves "this is the code you saw", not "this code is safe"
+- an approved code source can read **every other source's saved secrets** (`sources/settings.json`) and the Steam key and Wi-Fi password in `host.json`: they are files of the same user in the same plugin settings folder
+- **no SSRF filtering.** A declarative source fetches whatever https address its template produces, including one that resolves to a private, loopback or link-local address (it needs a certificate the host trusts, but a name
+  that resolves to a LAN address and has a real certificate is easy to arrange). The page shows only the fields the JSONPath selected, but a hostile package could still make the Steam Machine send a GET to a service on your
+  network. This is **not fixed on purpose**: reaching a home server over https on the LAN is a legitimate use. Look at the host a source uses (the card shows it after an upgrade; `source.json` shows it before you install)
 - the declarative tier trusts the **server** you point it at: a malicious feed can only fill the keys of that source, but it can make a screen show misleading text
-- removing secrets from error text is a safety net for accidents (a library that echoes an address), not a defence against code that wants to leak
+- removing secrets from error text and warnings is a safety net for accidents (a library that echoes an address): it knows exact copies and the usual encodings, not a split or re-encoded copy, and it is not a defence against code that wants to leak
 
 Install a code source only from an author you trust, after reading it. Prefer the declarative tier whenever it can do the job.
 

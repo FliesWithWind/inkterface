@@ -85,7 +85,7 @@ export type SourceSettingDef = Omit<SettingDef, "default"> & { default?: boolean
 /** A data source a screen needs that cannot supply data right now. */
 export interface MissingSource {
   id: string;
-  reason: "not installed" | "needs approval" | "disabled";
+  reason: "not installed" | "needs approval" | "needs confirmation" | "disabled";
 }
 
 /** An installed data source package (list_sources). Secret setting values are never in here: `settings[key]` is "set" or "unset". */
@@ -100,6 +100,8 @@ export interface SourceInfo {
   code_sha256: string | null;
   approved: boolean;
   needs_approval: boolean;
+  /** An upgrade of a source that holds a saved secret is installed off until the user confirms where it now sends it. */
+  confirm: { from: string; version: string; sends_to: string } | null;
   kind: "http_json" | "ical" | "code" | null; // null: the package on disk is broken, see `error`
   interval: number | null;
   provides: string[];
@@ -246,6 +248,7 @@ export const importPackage = mutation<[string], { package: ScreenInfo; needs_app
 export const approvePackage = mutation<[string, string, string], { package: ScreenInfo }>("approve_package");
 export const uninstallPackage = mutation<[string]>("uninstall_package");
 export const setSourceEnabled = mutation<[string, boolean], { source: SourceInfo }>("set_source_enabled");
+export const confirmSource = mutation<[string, string], { source: SourceInfo }>("confirm_source");
 export const approveSource = mutation<[string, string, string], { source: SourceInfo }>("approve_source");
 /** Change some settings of a data source. A secret set to "" is removed. */
 export const setSourceSettings = mutation<[string, Record<string, SettingValue>], { source: SourceInfo }>("set_source_settings");

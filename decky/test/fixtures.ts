@@ -43,7 +43,7 @@ export const installing = (state: FirmwareStatus["install"]["state"], o: Partial
 
 export const source = (id: string, o: Partial<SourceInfo> = {}): SourceInfo => ({
   id, name: id[0].toUpperCase() + id.slice(1), version: "1.0.0", author: "Ada", description: "", enabled: true, has_code: false, code_sha256: null,
-  approved: true, needs_approval: false, kind: "ical", interval: 900, provides: ["events"], settings_schema: [], settings: {}, missing_settings: [],
+  approved: true, needs_approval: false, confirm: null, kind: "ical", interval: 900, provides: ["events"], settings_schema: [], settings: {}, missing_settings: [],
   error: null, warning: null, ...o,
 });
 

@@ -52,6 +52,14 @@ decky/src/         components/DataSources.tsx on the Settings page, api.ts, Appr
 `events[]` has `title`, `start`, `end`, `all_day`, `location` as asked, plus `day` (`Tue 01 Dec`) and `time` (`09:30` / `all day`). Reason: a widget has one time format per widget, and a date-only `start` printed with
 `%H:%M` shows `00:00`; with `day` and `time` a screen prints every event correctly. Top-level `count`, `next_title`, `next_start` save a screen from indexing for the common case.
 
+### Review hardening
+
+- **One work budget per feed.** `parse_ical` owns a `_Budget` (200000 steps, 2 s) that every recurrence series spends from, one tick per candidate date. The per-series caps alone multiplied (2000 series x 20000 steps = 40 s of CPU).
+  A series without `COUNT` also starts near today instead of at its first date. When the budget is spent the already expanded events are published and a warning says so.
+- **Upgrades re-confirm.** `SourceManager.install` notes which sources hold a saved secret; if one is upgraded (declarative kind), the new version is installed disabled and `settings.json` records `confirm: {id: {from, version}}`.
+  `view()` shows `confirm: {from, version, sends_to}` (the host of the new address template), `set_enabled` refuses, `confirm_source(id, version)` enables. Code sources already need a new approval.
+- **Accepted, documented limits:** no SSRF filtering (a LAN home server over https is a legitimate source), and an approved code source can read other sources' secrets and `host.json`.
+
 ### Poll pipeline
 
 1. Registry thread calls `ExtSource.poll()`. 2. Settings are read from the manager's snapshot (taken when the source object was built). 3. `_fetch_and_map()` (declarative) or `run_source()` (code) returns a dict. 4. `ExtSource` checks keys against `provides`, the 64 KiB cap, JSON-ability, then prefixes `ext.<id>.`. Its `max_backoff` is one hour (built-in sources: 15 minutes): a failing calendar should not be hammered every 15 minutes. 5. Any exception becomes `SourceError` with every secret value (raw and percent-encoded) replaced by `***`.

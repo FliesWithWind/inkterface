@@ -40,6 +40,7 @@ adding data costs me no trust decision.
 6. IF an `RRULE` uses an unsupported part, THEN the system SHALL show the first occurrence only and SHALL report a warning naming the part.
 7. IF the feed is malformed, THEN the parser SHALL skip the broken event and warn, or SHALL fail the poll when the whole feed is not an iCalendar; it SHALL NOT raise for any input text.
 8. WHEN a required setting is empty, THEN the system SHALL make no request, SHALL publish `None` and SHALL report a "not configured" warning.
+9. The `ical` parser SHALL spend at most one shared work budget (a step count and a wall-clock limit) on the whole feed, and WHEN it is spent SHALL publish what it computed and report a warning, instead of continuing.
 
 ### Requirement 3: Code sources
 
@@ -87,8 +88,9 @@ that a bad source cannot break my panel.
 
 1. A setting of type `string` MAY be declared `"secret": true`; its manifest default SHALL be empty.
 2. The system SHALL store source settings in a file readable only by its owner and SHALL NOT put any setting value into the snapshot.
-3. The system SHALL return `"set"` or `"unset"` instead of the value of a secret setting from every API call and SHALL remove secret values from every error, warning and log line.
+3. The system SHALL return `"set"` or `"unset"` instead of the value of a secret setting from every API call and SHALL remove exact copies of secret values, and their common encodings, from every error and warning, and SHALL NOT log them.
 4. WHEN the user sets a secret to an empty string, THEN the system SHALL delete it.
+5. WHEN a declarative source that has a saved secret is upgraded, THEN the system SHALL install the new version disabled, SHALL send no request with the saved secret, and SHALL enable it only after the user confirms the host it now sends the secret to.
 
 ### Requirement 7: Screens that use sources
 

@@ -8,6 +8,7 @@ The subclasses only produce the raw dict: HttpJsonSource, IcalSource (declarativ
 """
 from __future__ import annotations
 
+import base64
 import datetime as dt
 import json
 import logging
@@ -32,6 +33,25 @@ PREFIX = "ext."
 MAX_OUTPUT_BYTES = 64 * 1024
 MAX_URL_CHARS = 2000
 REDACTED = "***"
+
+
+def secret_forms(secret: str) -> list[str]:
+    """The ways a library or a server is likely to echo `secret`: as is, percent-encoded (two ways), form-encoded, JSON-escaped,
+    base64 (standard and URL-safe), and, when it is an address, its path, query and long path segments (the token part).
+    Longest first, so a form that contains another is removed whole. NOT a defence against code that wants to leak."""
+    forms = {secret, urllib.parse.quote(secret, safe=""), urllib.parse.quote(secret, safe="/:"), urllib.parse.quote_plus(secret),
+             json.dumps(secret)[1:-1]}
+    raw = secret.encode("utf-8", "replace")
+    forms |= {base64.b64encode(raw).decode(), base64.urlsafe_b64encode(raw).decode(), base64.b64encode(raw).decode().rstrip("="),
+              base64.urlsafe_b64encode(raw).decode().rstrip("=")}
+    if "://" in secret:
+        try:
+            u = urllib.parse.urlsplit(secret)
+        except ValueError:
+            u = None
+        if u is not None:
+            forms |= {p for p in (u.path, u.query, u.password, *u.path.split("/")) if p and len(p) >= 8}
+    return sorted((f for f in forms if f), key=len, reverse=True)
 
 
 class NotConfigured(Exception):
@@ -84,16 +104,23 @@ class ExtSource(Source):
         self.paths = tuple(f"{self.name}.{k}" for k in pkg.provides)
         self._now = now or (lambda: dt.datetime.now(dt.timezone.utc))
         secrets = [settings[k] for k in pkg.secret_keys if isinstance(settings.get(k), str) and settings[k]]
-        self._secrets = sorted({*secrets, *(urllib.parse.quote(s, safe="") for s in secrets)}, key=len, reverse=True)
+        self._secrets = sorted({f for s in secrets for f in secret_forms(s)}, key=len, reverse=True)
 
     def scrub(self, text: str) -> str:
-        """`text` without any secret setting value."""
+        """`text` without any secret setting value (exact copies and the common encodings of it)."""
         for s in self._secrets:
             text = text.replace(s, REDACTED)
         return text
 
     def poll(self) -> dict:
         self.warning = None
+        try:
+            return self._poll()
+        finally:
+            if self.warning:   # warnings are shown in the UI too: same rule as errors
+                self.warning = self.scrub(self.warning)
+
+    def _poll(self) -> dict:
         try:
             out = self._collect()
             return self._publish(out)

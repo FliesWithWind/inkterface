@@ -754,6 +754,12 @@ class PluginCore:
             return _fail("id, version and sha256 must be strings")
         return self._source_call(self.sources.approve, sid, version, sha256)
 
+    def confirm_source(self, sid, version) -> dict:
+        """After an upgrade of a source that holds a saved secret: the user saw where it now sends it and agrees."""
+        if not all(isinstance(x, str) for x in (sid, version)):
+            return _fail("id and version must be strings")
+        return self._source_call(self.sources.confirm, sid, version)
+
     def set_source_settings(self, sid, values) -> dict:
         """Change settings of a data source. A secret set to "" is removed. Nothing is returned that was typed in."""
         if not isinstance(sid, str):

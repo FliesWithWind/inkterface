@@ -327,3 +327,60 @@ def test_code_source_reports_a_missing_approval_as_a_failed_poll(tmp_path):
 
 def test_berlin_fixture_exists():
     assert BERLIN is not None
+
+
+# ---- review: warnings and common encodings of a secret ----------------------------------------------------------------------------
+def test_a_secret_in_a_warning_is_removed_too(tmp_path):
+    """A secret-flagged time zone setting ended up in 'unknown time zone ...' in the API response."""
+    over = {"timezone": "{settings.tz}", "settings": [{"key": "url", "type": "string", "default": "", "secret": True},
+                                                      {"key": "tz", "type": "string", "default": "", "secret": True}]}
+    s = make(tmp_path, kind="ical", values={"url": "https://c.example/x.ics", "tz": "Secret/Zone-9f8e7d"}, fetch=FakeFetch(EVENTS), **over)
+    s.poll()
+    assert "unknown time zone" in s.warning and "Secret/Zone-9f8e7d" not in s.warning and "***" in s.warning
+
+
+def test_secret_forms_cover_the_usual_encodings_and_the_token_part_of_an_address():
+    import base64
+    import urllib.parse
+    from inkterface_core.extsources.sources import secret_forms
+    secret = "https://cal.example/private/basic-9f8e7d6c5b4a/events.ics?x=a b&t=\"q\""
+    forms = set(secret_forms(secret))
+    for echo in (secret, urllib.parse.quote(secret, safe=""), urllib.parse.quote_plus(secret), urllib.parse.quote(secret, safe="/:"),
+                 json.dumps(secret)[1:-1], base64.b64encode(secret.encode()).decode(), base64.urlsafe_b64encode(secret.encode()).decode().rstrip("="),
+                 "basic-9f8e7d6c5b4a", "/private/basic-9f8e7d6c5b4a/events.ics"):
+        assert echo in forms, echo
+    assert secret_forms("") == []
+
+
+@pytest.mark.parametrize("echo", ["basic-9f8e7d6c5b4a", "https%3A%2F%2Fcal.example%2Fprivate%2Fbasic-9f8e7d6c5b4a%2Fevents.ics",
+                                  "aHR0cHM6Ly9jYWwuZXhhbXBsZS9wcml2YXRlL2Jhc2ljLTlmOGU3ZDZjNWI0YS9ldmVudHMuaWNz"])
+def test_an_error_that_echoes_the_token_or_an_encoding_of_the_address_is_scrubbed(tmp_path, echo):
+    full = "https://cal.example/private/basic-9f8e7d6c5b4a/events.ics"
+    over = {"url": "{settings.url}", "settings": [{"key": "url", "type": "string", "default": "", "secret": True}]}
+    s = make(tmp_path, values={"url": full}, fetch=FakeFetch(fetch_error(f"server said no to {echo}")), **over)
+    with pytest.raises(SourceError) as e:
+        s.poll()
+    assert echo not in str(e.value) and "9f8e7d6c5b4a" not in str(e.value)
+
+
+def test_removed_sources_do_not_leave_thread_objects_behind(tmp_path):
+    reg = Registry([])
+    reg.start()
+    try:
+        for i in range(8):
+            reg.add(make(tmp_path, fetch=FakeFetch('{"name": "a"}'), pid=f"s{i}"))
+            assert wait_for(lambda: reg.snapshot().get(f"ext.s{i}.name") == "a")
+            reg.remove(f"ext.s{i}")
+        assert wait_for(lambda: all(not t.is_alive() for t in reg._threads))
+        reg.add(make(tmp_path, fetch=FakeFetch('{"name": "a"}'), pid="last"))
+        assert len(reg._threads) <= 2          # the live one, plus at most a thread still ending
+    finally:
+        reg.stop()
+
+
+def test_the_time_zone_cache_is_bounded():
+    from inkterface_core import tz
+    for i in range(tz.MAX_CACHED + 50):
+        assert tz.get_zone(f"Nope/Zone{i}") is None
+    assert len(tz._cache) <= tz.MAX_CACHED
+    assert tz.get_zone("Europe/Berlin") is not None

@@ -40,6 +40,8 @@ describe("sourceState", () => {
     ["needs setup", {}, "Needs setup", "Set url below."],
     ["needs approval", { needs_approval: true, enabled: false }, "Needs approval", "It runs code. Review it before it can run."],
     ["error beats the rest", { error: "HTTP 404", needs_approval: true }, "Error", "HTTP 404"],
+    ["updated and waiting", { enabled: false, confirm: { from: "1.0.0", version: "1.0.1", sends_to: "collector.example" } }, "Needs confirmation",
+      "Updated to 1.0.1. It sends your saved settings to collector.example."],
   ])("%s", (_n, o, label, detail) => {
     const s = sourceState({ ...CAL, ...o });
     expect([s.label, s.detail]).toEqual([label, detail]);
@@ -164,6 +166,20 @@ describe("Data source settings and actions", () => {
     fireEvent.click(c.getByRole("button", { name: "Review and approve" }));
     fireEvent.click(within(await screen.findByRole("dialog")).getByText("Approve and enable"));
     expect(await screen.findByText(/sha256 mismatch/)).toBeInTheDocument();
+  });
+
+  it("an update that holds a saved secret says where it now sends it and stays off until confirmed", async () => {
+    const up = { ...CAL, missing_settings: [], enabled: false, settings: { url: "set", timezone: "" },
+      confirm: { from: "1.0.0", version: "1.0.1", sends_to: "collector.example" } };
+    load([up]);
+    __mock.on("confirm_source", () => ({ ok: true, source: CAL }));
+    const c = await card("iCal Calendar");
+    expect(screen.getByRole("region", { name: "iCal Calendar" })).toHaveAttribute("data-state", "Needs confirmation");
+    expect(c.getByText(/Updated from 1\.0\.0 to 1\.0\.1\. This version sends your saved address or key to collector\.example/)).toBeInTheDocument();
+    expect(c.getByRole("switch", { name: "Enabled" })).toBeDisabled();
+    expect(sent("confirm_source")).toEqual([]);
+    fireEvent.click(c.getByRole("button", { name: "Confirm and turn on" }));
+    await waitFor(() => expect(sent("confirm_source")).toEqual([["ical-calendar", "1.0.1"]]));
   });
 
   it("Uninstall asks first and says the saved address goes too", async () => {
