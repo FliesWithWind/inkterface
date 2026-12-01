@@ -31,7 +31,7 @@ Based on [Valve's original Inkterface](https://gitlab.steamos.cloud/SteamHardwar
 
 > [!NOTE]
 > **Judging without the hardware?** The panel needs a Steam Machine and the EE05 parts, so the quickest look is the
-> demo video: <!-- DEMO_VIDEO_URL -->see the Devpost submission. You can also render every built-in screen with the host
+> demo video: <!-- DEMO_VIDEO_URL -->see the Devpost submission. You can also render the built-in live screens with the host
 > PNG emulator and run the test suites from a fresh clone: [No hardware? Run it anyway](#no-hardware-run-it-anyway).
 
 ## Build one
@@ -141,7 +141,7 @@ Python 3.14, `git`, `g++` and Node. From a fresh clone:
 ```sh
 git clone https://github.com/FliesWithWind/inkterface.git && cd inkterface
 decky/scripts/vendor.sh                      # fetches the pinned, sha256-checked Pillow (not in git)
-(cd decky/py_modules && python3 -m inkterface_core.screens.emulate --all ../screens --out out/)   # PNG of every built-in screen
+(cd decky/py_modules && python3 -m inkterface_core.screens.emulate --all ../screens --out out/)   # PNG of each built-in live screen
 python3 -m pip install pytest && python3 -m pytest decky/tests -q                                 # protocol, diff, screens, OTA, firmware host tests
 (cd decky && npx pnpm@9 install --frozen-lockfile && npx pnpm@9 typecheck && npx pnpm@9 test)    # plugin UI
 ```
