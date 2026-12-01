@@ -1,0 +1,54 @@
+{
+  "ext.ical-calendar.events": [
+    {
+      "title": "Sprint planning",
+      "start": "2026-12-01T14:30:00+01:00",
+      "end": "2026-12-01T15:00:00+01:00",
+      "all_day": false,
+      "location": "Room 4",
+      "day": "Tue 01 Dec",
+      "time": "14:30"
+    },
+    {
+      "title": "Dentist",
+      "start": "2026-12-02T09:00:00+01:00",
+      "end": "2026-12-02T09:30:00+01:00",
+      "all_day": false,
+      "location": "Main Street Clinic",
+      "day": "Wed 02 Dec",
+      "time": "09:00"
+    },
+    {
+      "title": "Team offsite",
+      "start": "2026-12-03",
+      "end": "2026-12-05",
+      "all_day": true,
+      "location": "Lake House",
+      "day": "Thu 03 Dec",
+      "time": "all day"
+    },
+    {
+      "title": "Board game night",
+      "start": "2026-12-04T19:30:00+01:00",
+      "end": "2026-12-04T22:30:00+01:00",
+      "all_day": false,
+      "location": "Home",
+      "day": "Fri 04 Dec",
+      "time": "19:30"
+    },
+    {
+      "title": "Weekly review",
+      "start": "2026-12-07T08:00:00+01:00",
+      "end": "2026-12-07T08:00:00+01:00",
+      "all_day": false,
+      "location": "",
+      "day": "Mon 07 Dec",
+      "time": "08:00"
+    }
+  ],
+  "ext.ical-calendar.count": 5,
+  "ext.ical-calendar.next_title": "Sprint planning",
+  "ext.ical-calendar.next_start": "2026-12-01T14:30:00+01:00",
+  "time.now": "2026-12-01T08:00:00+01:00",
+  "time.tz": "Europe/Berlin"
+}

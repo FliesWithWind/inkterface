@@ -17,11 +17,14 @@ import struct
 TZPATH = ("/usr/share/zoneinfo", "/usr/lib/zoneinfo", "/usr/share/lib/zoneinfo", "/etc/zoneinfo")
 _EPOCH_ORD = 719163   # date(1970, 1, 1).toordinal()
 _cache: dict[str, dt.tzinfo | None] = {}
+MAX_CACHED = 512   # names come from calendar feeds (TZID): a feed that invents new ones must not make this grow forever
 
 
 def get_zone(name: str) -> dt.tzinfo | None:
     """tzinfo for an IANA name ('Europe/Berlin', 'UTC'), None if unknown. Cached: zones are immutable."""
     if name not in _cache:
+        if len(_cache) >= MAX_CACHED:
+            _cache.clear()
         _cache[name] = _load(name)
     return _cache[name]
 

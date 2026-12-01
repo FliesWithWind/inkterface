@@ -17,7 +17,7 @@ import re
 import shutil
 import tempfile
 import threading
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -35,6 +35,20 @@ log = logging.getLogger(__name__)
 STATE_FILE = "state.json"
 _URL = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://")
 _SEMVER_PARTS = re.compile(r"(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?")
+
+
+@dataclass(frozen=True)
+class PackageKind:
+    """What a store keeps: screens (`screen.json` + `screen.py`) or data sources (`source.json` + `source.py`).
+    `load(folder, id)` and `load_zip(zip, scratch)` return a validated package object with id, version, name, author,
+    description, root and code_path (or raise ScreenError / PackageError)."""
+    name: str
+    code_file: str
+    load: Callable
+    load_zip: Callable
+
+
+SCREEN = PackageKind("screen", "screen.py", load_screen, load_zip)
 
 
 @dataclass(frozen=True)
@@ -77,7 +91,9 @@ def _entry_ok(pid, e) -> bool:
 
 class PackageStore:
     def __init__(self, root: str | Path, builtin_dir: str | Path | None = None, *, fetch: Fetch = urllib_fetch,
-                 fetch_timeout: float = DEFAULT_TIMEOUT_S, code_timeout: float = TIMEOUT_S, python: str | None = None):
+                 fetch_timeout: float = DEFAULT_TIMEOUT_S, code_timeout: float = TIMEOUT_S, python: str | None = None,
+                 kind: PackageKind = SCREEN):
+        self.kind = kind
         self.root = Path(root)
         self.builtin_dir = Path(builtin_dir) if builtin_dir else None
         self._fetch, self._fetch_timeout, self._code_timeout, self._python = fetch, fetch_timeout, code_timeout, python
@@ -135,7 +151,7 @@ class PackageStore:
     def _installed_dir(self, pid: str, version: str) -> Path:
         return self.root / pid / version
 
-    def _load(self, pid: str) -> tuple[PackageInfo, Screen, bytes | None]:
+    def _load(self, pid: str) -> tuple[PackageInfo, Screen, bytes | None]:   # a Screen, or a SourcePackage when kind is SOURCE
         """Load one package and re-check its approval against the code bytes read NOW (those bytes are what runs)."""
         with self._lock:
             builtin = pid in self._builtin_ids()
@@ -147,7 +163,7 @@ class PackageStore:
             else:
                 raise PackageError(f"{pid}: not installed")
             try:
-                screen = load_screen(path, pid)
+                screen = self.kind.load(path, pid)
             except ScreenError as e:
                 raise PackageError(e.errors) from None
             code = screen.code_path.read_bytes() if screen.code_path else None
@@ -157,7 +173,7 @@ class PackageStore:
                 ap = entry.get("approval")
                 approved = bool(ap) and ap == {"version": entry["version"], "sha256": sha}
                 if ap and not approved:
-                    log.warning("%s: screen.py changed since approval; approval revoked", pid)
+                    log.warning("%s: %s changed since approval; approval revoked", pid, self.kind.code_file)
                     self._commit({**self._entries, pid: {**entry, "approval": None, "enabled": False}})
                     enabled = False
                 elif not approved:
@@ -198,15 +214,16 @@ class PackageStore:
         return self._set_enabled(pid, False)
 
     def approve(self, pid: str, version: str, sha256: str) -> PackageInfo:
-        """The user saw author/id/version/sha256 of screen.py and agreed. Enables the package."""
+        """The user saw author/id/version/sha256 of the code file and agreed. Enables the package."""
+        code = self.kind.code_file
         with self._lock:
             info = self.get(pid)
             if info.builtin or not info.has_code:
-                raise PackageError(f"{pid}: has no installed screen.py to approve")
+                raise PackageError(f"{pid}: has no installed {code} to approve")
             if version != info.version:
                 raise PackageError(f"{pid}: installed version is {info.version}, not {version}")
             if sha256.strip().lower() != info.code_sha256:
-                raise PackageError(f"{pid}: screen.py changed since it was shown to you (sha256 mismatch); review it again")
+                raise PackageError(f"{pid}: {code} changed since it was shown to you (sha256 mismatch); review it again")
             e = self._entries[pid]
             self._commit({**self._entries, pid: {**e, "approval": {"version": version, "sha256": info.code_sha256},
                                                   "enabled": True}})
@@ -232,7 +249,7 @@ class PackageStore:
 
     def _install(self, src: str | Path | bytes, expect: tuple[str, str, bool] | None = None) -> PackageInfo:
         with self._lock, tempfile.TemporaryDirectory(dir=self._tmp) as td:
-            screen = load_zip(src, Path(td))
+            screen = self.kind.load_zip(src, Path(td))
             pid, version = screen.id, screen.version
             has_code = screen.code_path is not None
             if expect is not None:
@@ -271,6 +288,17 @@ class PackageStore:
                 raise PackageError(f"{pid}: not installed")
             self._commit({k: v for k, v in self._entries.items() if k != pid})
             shutil.rmtree(self.root / pid, ignore_errors=True)
+
+    # -- running -----------------------------------------------------------------------------------------
+    def code_for_run(self, pid: str) -> tuple[bytes, Path]:
+        """(code bytes, package folder) of an enabled, approved code package. The approval is re-checked against the bytes
+        read now and those exact bytes are what the caller runs; a changed file revokes the approval first."""
+        info, _, code = self._load(pid)
+        if code is None:
+            raise PackageError(f"{pid}: has no {self.kind.code_file}")
+        if not info.enabled:
+            raise PackageError(f"{pid}: " + ("needs approval" if info.needs_approval else "disabled"))
+        return code, info.path
 
     # -- rendering ---------------------------------------------------------------------------------------
     def render(self, pid: str, data: Mapping | None = None, settings: Mapping | None = None) -> Image.Image:

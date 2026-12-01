@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "id": "ical-calendar",
+  "name": "iCal Calendar",
+  "version": "1.0.0",
+  "author": "Inkterface contributors",
+  "description": "The next events of any iCalendar feed, for example the secret address in iCal format of a Google Calendar. No code: it only downloads the feed you give it.",
+  "kind": "ical",
+  "interval": 900,
+  "url": "{settings.url}",
+  "timezone": "{settings.timezone}",
+  "max_events": 8,
+  "settings": [
+    { "key": "url", "type": "string", "label": "iCal address (secret)", "default": "", "secret": true },
+    { "key": "timezone", "type": "string", "label": "Time zone, e.g. Europe/Berlin (empty: this machine's)", "default": "" }
+  ]
+}

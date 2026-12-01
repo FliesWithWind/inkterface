@@ -3,6 +3,10 @@
     python -m inkterface_core.screens.emulate <package_dir> --data snapshot.json --out out.png
     python -m inkterface_core.screens.emulate --package my-screen-1.0.0.zip --out out.png   # validate + render, no install
     python -m inkterface_core.screens.emulate --all <dir> [--out out_dir]
+    python -m inkterface_core.screens.emulate <package_dir> --source-data ical-calendar=<file.json | source folder>
+
+`--source-data <id>=<file>` fills `ext.<id>.*` for a screen that lists the data source in `requires_sources`: the file holds
+the values the source would publish ({"events": [...]}), or is a source folder (its sample-data.json is used). No network.
 
 A screen with a screen.py only renders with --allow-code (it runs in a guarded child process, not a sandbox).
 """
@@ -18,7 +22,7 @@ from ..packages.extract import load_zip
 from ..packages.sandbox import run_code
 from .data import DataSnapshot
 from .renderer import render
-from .schema import Screen, ScreenError, load_screen
+from .schema import ID_RE, KEY_RE, Screen, ScreenError, load_screen
 
 
 def _read_json(path: Path):
@@ -41,11 +45,40 @@ def _parse_settings(items: list[str]) -> dict:
     return out
 
 
-def _render_screen(screen: Screen, out: Path, data_file: Path | None, settings: dict | None, allow_code: bool) -> None:
+def _parse_source_data(items: list[str]) -> dict[str, Path]:
+    out = {}
+    for item in items:
+        sid, sep, path = item.partition("=")
+        if not sep or not ID_RE.fullmatch(sid) or not path:
+            raise ScreenError(f"--source-data {item!r}: expected <source id>=<file or source folder>")
+        out[sid] = Path(path)
+    return out
+
+
+def _source_data(screen: Screen, sources: dict[str, Path]) -> dict:
+    """`ext.<id>.<key>` entries for --source-data. The id must be one the screen requires; the keys are the source's output keys."""
+    out = {}
+    for sid, path in sources.items():
+        if sid not in screen.requires_sources:
+            raise ScreenError(f"--source-data {sid}: this screen does not list '{sid}' in requires_sources "
+                              f"({', '.join(screen.requires_sources) or 'none'})")
+        f = path / "sample-data.json" if path.is_dir() else path
+        if not f.is_file():
+            raise ScreenError(f"{f}: not found")
+        doc = _read_json(f)
+        if not isinstance(doc, dict) or not all(KEY_RE.fullmatch(k) for k in doc):
+            raise ScreenError(f"{f}: must be an object whose keys are the source's output keys (lowercase letters, digits, '_')")
+        out.update({f"ext.{sid}.{k}": v for k, v in doc.items()})
+    return out
+
+
+def _render_screen(screen: Screen, out: Path, data_file: Path | None, settings: dict | None, allow_code: bool,
+                   sources: dict[str, Path] | None = None) -> None:
     data_file = data_file or screen.root / "sample-data.json"
     data = _read_json(data_file) if data_file.is_file() else {}
     if not isinstance(data, dict):
         raise ScreenError(f"{data_file}: top level must be an object")
+    data = {**data, **_source_data(screen, sources or {})}
     if screen.code_path is None:
         img = render(screen, DataSnapshot(data, data_file.parent), settings)
     elif allow_code:
@@ -57,19 +90,19 @@ def _render_screen(screen: Screen, out: Path, data_file: Path | None, settings: 
 
 
 def emulate(pkg: Path, out: Path, data_file: Path | None = None, settings: dict | None = None,
-            allow_code: bool = False) -> Screen:
+            allow_code: bool = False, sources: dict[str, Path] | None = None) -> Screen:
     screen = load_screen(pkg)
-    _render_screen(screen, out, data_file, settings, allow_code)
+    _render_screen(screen, out, data_file, settings, allow_code, sources)
     return screen
 
 
 def emulate_zip(zip_path: Path, out: Path | None, data_file: Path | None = None, settings: dict | None = None,
-                allow_code: bool = False) -> tuple[Screen, Path]:
+                allow_code: bool = False, sources: dict[str, Path] | None = None) -> tuple[Screen, Path]:
     """Validate a package zip exactly like the installer does and render it, without installing anything."""
     with tempfile.TemporaryDirectory(prefix="inkterface-emulate-") as td:
         screen = load_zip(zip_path, Path(td))
         out = out or Path(f"{screen.id}.png")
-        _render_screen(screen, out, data_file, settings, allow_code)
+        _render_screen(screen, out, data_file, settings, allow_code, sources)
     return screen, out
 
 
@@ -83,11 +116,16 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--data", type=Path, help="snapshot JSON (default: <package>/sample-data.json)")
     ap.add_argument("--out", type=Path, help="PNG path, or output folder with --all (default: ./<id>.png, ./out/)")
     ap.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", help="override a screen setting")
+    ap.add_argument("--source-data", action="append", default=[], metavar="ID=FILE",
+                    help="values of a data source the screen requires, as ext.<id>.* (a JSON file or a source folder)")
     args = ap.parse_args(argv)
     if bool(args.package) + bool(args.all) + bool(args.zip) != 1:
         ap.error("give either a package folder or --all DIR (or --package ZIP)")
+    if args.all and args.source_data:
+        ap.error("--source-data needs one screen, not --all")
     try:
         settings = _parse_settings(args.set)
+        sources = _parse_source_data(args.source_data)
     except ScreenError as e:
         ap.error(str(e))
 
@@ -112,11 +150,11 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         if args.zip:
-            _, out = emulate_zip(args.zip, args.out, args.data, settings, args.allow_code)
+            _, out = emulate_zip(args.zip, args.out, args.data, settings, args.allow_code, sources)
             print(f"ok    {args.zip} -> {out}")
             return 0
         out = args.out or Path(f"{args.package.resolve().name}.png")
-        emulate(args.package, out, args.data, settings, args.allow_code)
+        emulate(args.package, out, args.data, settings, args.allow_code, sources)
     except ScreenError as e:
         print("\n".join(e.errors), file=sys.stderr)
         return 1

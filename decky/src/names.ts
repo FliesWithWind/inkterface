@@ -39,6 +39,13 @@ export const STORE_NOT_SET_UP_BODY =
   "Community screens will appear here once the catalog is switched on. In the meantime you can import your own on the " +
   "Installed tab with Developer mode, or set a catalog in Settings → Screen catalog.";
 
+/** Why a screen shows blanks: the data sources it needs. null when it needs none or all are available. */
+export function missingSourcesText(missing: { id: string; reason: string }[] | undefined): string | null {
+  if (!missing || missing.length === 0) return null;
+  const list = missing.map((m) => `“${m.id}” (${m.reason})`).join(", ");
+  return `This screen needs ${missing.length === 1 ? "a data source" : "data sources"}: ${list}. Install, approve or turn ${missing.length === 1 ? "it" : "them"} on in ${NAMES.settings}, Data sources.`;
+}
+
 export const STORE_REINSTALL_NOTE = `The screen and its settings are removed. You can install it again from the ${NAMES.store}.`;
 export const DEV_MODE_WARNING =
   `Lets you import screen packages from a .zip or a link under ${NAMES.store} → Installed. Those are not reviewed by anyone: ` +

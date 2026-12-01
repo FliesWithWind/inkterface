@@ -53,6 +53,9 @@ The USB cable runs under the Steam Machine, out of sight. No battery and no sold
 * **In-game rotation.** An optional separate list, timing and pin while a game runs.
 * **Screen Store.** Install community screens from the plugin. The catalog is signed and every download is checked
   against it. Code screens stay disabled until you approve the exact code.
+* **Your own data sources.** A screen can show data the plugin does not collect: a package with a `source.json` reads a web API
+  or a calendar feed (for example the secret iCal address of a Google Calendar), or runs approved Python. Example: the Calendar screen
+  ([docs/source-packages.md](docs/source-packages.md)).
 * **Signed OTA firmware.** The plugin finds new firmware on GitHub, verifies an Ed25519 signature and flashes it
   over the same cable. A new image that does not confirm itself rolls back.
 * **4-gray waveform.** A custom UC8179 waveform for gray text and images ([docs/gray-waveform.md](docs/gray-waveform.md)).
@@ -167,6 +170,7 @@ A screen is a folder with a `screen.json` and optionally one `screen.py`.
   ([docs/screen-catalog.md](docs/screen-catalog.md)).
 * Format: [docs/screen-format.md](docs/screen-format.md). Packaging, approval and security:
   [docs/screen-packages.md](docs/screen-packages.md). Data you can bind to: [docs/data-sources.md](docs/data-sources.md).
+  Your own data (a calendar, a web API) as a [data source package](docs/source-packages.md): `decky/examples/ical-calendar/` and the screen that shows it, `decky/examples/calendar-screen/`.
 * **Halloween:** [Haunted Telemetry](https://github.com/FliesWithWind/inkterface-screens/tree/main/screens/haunted-telemetry)
   is live CPU/GPU load and temperature, the game you are playing and the time, with bats, a jack-o'-lantern and cobwebs.
   It is in the Screen Store: open the plugin's Screen Store page and install it.

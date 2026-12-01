@@ -135,11 +135,11 @@ describe("the other groups share the card surface; Data and uninstall stays calm
     expect(container.querySelectorAll(".ink-gbody")).toHaveLength(4);
   });
 
-  it("the page order is Connections, Behaviour, Developer, Screen catalog, Data and uninstall (D-pad runs top to bottom)", async () => {
+  it("the page order is Connections, Data sources, Behaviour, Developer, Screen catalog, Data and uninstall (D-pad runs top to bottom)", async () => {
     backend();
     render(<SettingsPage />);
     await screen.findByRole("region", { name: "Behaviour" });
-    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(["Connections", "Behaviour", "Developer", "Screen catalog", "Data and uninstall"]);
+    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(["Connections", "Data sources", "Behaviour", "Developer", "Screen catalog", "Data and uninstall"]);
     const order = screen.getAllByRole("region").map((r) => r.getAttribute("aria-label"));
     expect(order.indexOf("Panel Wi-Fi")).toBeLessThan(order.indexOf("Steam"));
     expect(order.indexOf("Steam")).toBeLessThan(order.indexOf("Weather"));

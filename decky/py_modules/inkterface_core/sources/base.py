@@ -78,6 +78,7 @@ class _Slot:
         self.next_due = 0.0
         self.history = {p: deque(maxlen=history) for p in source.history_paths}
         self.wake = threading.Event()
+        self.dead = False  # removed from the registry: its thread ends after the poll in flight
         self.stale_after = source.stale_after if source.stale_after is not None else 3 * source.interval
         self.expire_after = source.expire_after if source.expire_after is not None else 10 * source.interval
 
@@ -109,16 +110,32 @@ class Registry:
         self._slots: list[_Slot] = []
         self._stop = threading.Event()
         self._threads: list[threading.Thread] = []
+        self._started = False
         self._watch: frozenset | None = frozenset()
         self._listeners: list = []
         for s in sources:
             self.add(s)
 
     def add(self, source: Source) -> None:
+        """Register a source. On a running registry it starts polling at once (data source packages come and go while it runs)."""
         with self._lock:
             if any(s.source.name == source.name for s in self._slots):
                 raise ValueError(f"duplicate source name {source.name!r}")
-            self._slots.append(_Slot(source, self._history))
+            slot = _Slot(source, self._history)
+            self._slots.append(slot)
+            if self._started:
+                self._launch(slot)
+
+    def remove(self, name: str) -> bool:
+        """Drop a source: its values leave the snapshot now, its thread ends after the poll in flight. False if unknown."""
+        with self._lock:
+            slot = next((s for s in self._slots if s.source.name == name), None)
+            if slot is None:
+                return False
+            self._slots.remove(slot)
+            slot.dead = True
+        slot.wake.set()
+        return True
 
     def poll_due(self, force: bool = False) -> list[str]:
         """Poll every source whose time has come (all of them when force). Returns names polled."""
@@ -269,19 +286,25 @@ class Registry:
         return out
 
     def start(self) -> None:
-        if self._threads:
-            return
-        self._stop.clear()
-        for slot in self._slots:
-            t = threading.Thread(target=self._run, args=(slot,), name=f"src-{slot.source.name}", daemon=True)
-            t.start()
-            self._threads.append(t)
+        with self._lock:
+            if self._started:
+                return
+            self._started = True
+            self._stop.clear()
+            slots = list(self._slots)
+        for slot in slots:   # outside the lock: a thread's first poll must not wait for the others to be launched
+            self._launch(slot)
+
+    def _launch(self, slot: _Slot) -> None:
+        t = threading.Thread(target=self._run, args=(slot,), name=f"src-{slot.source.name}", daemon=True)
+        t.start()
+        self._threads = [x for x in self._threads if x.is_alive()] + [t]   # removed sources leave dead threads behind
 
     def _run(self, slot: _Slot) -> None:
-        while not self._stop.is_set():
+        while not self._stop.is_set() and not slot.dead:
             slot.wake.wait(max(0.0, slot.next_due - self._clock()))
             slot.wake.clear()
-            if self._stop.is_set():
+            if self._stop.is_set() or slot.dead:
                 break
             if self._clock() >= slot.next_due:
                 self._poll(slot)
@@ -293,6 +316,7 @@ class Registry:
         for t in self._threads:
             t.join(timeout)
         self._threads = []
+        self._started = False
 
 
 def jsonable(obj):

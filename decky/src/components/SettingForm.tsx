@@ -45,11 +45,12 @@ function Control({ def, value, onChange }: { def: SettingDef; value: SettingValu
 
 const effective = (src: Draft, d: SettingDef) => src[d.key] ?? d.default;
 
-export function SettingForm({ screenId, schema, values, onSave }: {
+export function SettingForm({ screenId, schema, values, onSave, savedNote = "Saved. The preview above shows the new look." }: {
   screenId: string;
   schema: SettingDef[];
   values: Draft;
   onSave: (id: string, draft: Draft) => Promise<Result>;
+  savedNote?: string;
 }) {
   const stored = JSON.stringify(values);
   const [draft, setDraft] = useState<Draft>(values);
@@ -73,7 +74,7 @@ export function SettingForm({ screenId, schema, values, onSave }: {
       ))}
       <ErrorLine error={act.error} />
       {dirty && !act.error && <Note>You have unsaved changes.</Note>}
-      {!dirty && saved && !act.error && <Note>Saved. The preview above shows the new look.</Note>}
+      {!dirty && saved && !act.error && <Note>{savedNote}</Note>}
       <ButtonItem layout="below" disabled={act.busy || !dirty} onClick={() => save(draft)}>
         Save settings
       </ButtonItem>

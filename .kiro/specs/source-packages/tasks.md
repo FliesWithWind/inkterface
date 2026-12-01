@@ -1,0 +1,48 @@
+# Implementation plan: Data source packages
+
+A task is checked when its code and tests exist and pass. Requirement numbers refer to `requirements.md`; tests are under `decky/tests/extsources/` unless named.
+
+- [x] 1. Package format
+  - [x] 1.1 `source.json` loader and validator (`extsources/manifest.py`), setting `secret` flag, `provides`, URL templates (`test_ext_manifest.py`)
+    - _Requirements: 1.1, 1.2, 1.3, 1.4, 6.1_
+  - [x] 1.2 `PackageStore` takes a `PackageKind`; source zips go through the same importer limits (`test_ext_manifest.py`, `test_ext_code.py`)
+    - _Requirements: 1.5, 1.6, 8.2, 8.4_
+- [x] 2. Declarative tier
+  - [x] 2.1 JSONPath subset (`jsonpath.py`, `test_ext_jsonpath.py`, `test_ext_pbt.py`)
+    - _Requirements: 2.2_
+  - [x] 2.2 iCalendar parser with time zones and RRULE (`ical.py`, `test_ext_ical.py`, `test_ext_pbt.py`)
+    - _Requirements: 2.3, 2.4, 2.5, 2.6, 2.7, 2.9_
+  - [x] 2.3 `HttpJsonSource` and `IcalSource`, https-only fetch with caps, unconfigured handling (`test_ext_sources.py`, `test_ext_fetch.py`)
+    - _Requirements: 2.1, 2.8, 5.5_
+- [x] 3. Code tier
+  - [x] 3.1 `_runner.py` poll mode and `sandbox._spawn` shared with `run_code`; `run_source` (`test_ext_code.py`)
+    - _Requirements: 3.3, 3.4_
+  - [x] 3.2 `PackageStore.code_for_run`, `CodeSource`, approval and revocation (`test_ext_code.py`)
+    - _Requirements: 3.1, 3.2_
+  - [x] 3.3 The documentation states the limits of the guardrail (`docs/source-packages.md`, `test_ext_docs.py`)
+    - _Requirements: 3.5_
+- [x] 4. Namespacing, secrets, registry
+  - [x] 4.1 `ExtSource` prefix, key and size checks, scrub (`test_ext_sources.py`)
+    - _Requirements: 4.1, 4.2, 4.3, 4.4, 6.3_
+  - [x] 4.2 `Registry.add` on a running registry and `Registry.remove`; stale, backoff, watch (`test_ext_sources.py`)
+    - _Requirements: 5.1, 5.2, 5.3, 5.4_
+  - [x] 4.3 `SourceManager`: settings file (0600), view with masked secrets, sync, 16-source cap (`test_ext_manager.py`)
+    - _Requirements: 5.3, 5.6, 6.2, 6.3, 6.4, 6.5_
+- [x] 5. Screens
+  - [x] 5.1 `requires_sources` and `ext.*` bindings in the validator (`test_ext_screens.py`)
+    - _Requirements: 7.1, 7.2_
+  - [x] 5.2 Emulator `--source-data` and `python -m inkterface_core.extsources` (`test_ext_screens.py`, `test_ext_cli.py`)
+    - _Requirements: 7.4_
+  - [x] 5.3 `missing_sources` in `list_screens` (`decky/tests/plugin/test_sources_api.py`)
+    - _Requirements: 7.3_
+- [x] 6. Plugin
+  - [x] 6.1 Callables in `plugin_core.py` and `main.py`, developer-mode gate on import (`decky/tests/plugin/test_sources_api.py`)
+    - _Requirements: 8.3_
+  - [x] 6.2 `make_package.py` and `make_zip` for sources (`test_ext_manifest.py`)
+    - _Requirements: 8.1_
+  - [x] 6.3 Settings page: Data sources list, settings form, secret fields, approval dialog (`decky/test/DataSources.test.tsx`)
+    - _Requirements: 9.1, 9.2, 9.3, 9.4_
+- [x] 7. Examples and docs
+  - [x] 7.1 `decky/examples/ical-calendar`, `decky/examples/calendar-screen`, `decky/examples/hello-code-source`, preview PNG (`test_ext_docs.py`)
+  - [x] 7.2 `docs/source-packages.md`, updates to `data-sources.md`, `screen-format.md`, `plugin-ui.md`, readme, changelog
+- [x] 8. Verification: pytest, vitest, tsc, plugin build, firmware host tests, hygiene scan, CI green

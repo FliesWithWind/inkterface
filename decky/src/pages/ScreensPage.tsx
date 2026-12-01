@@ -7,7 +7,7 @@ import { SettingForm } from "../components/SettingForm";
 import { ErrorLine, Note, statusText } from "../components/common";
 import { Badge, Group, InUse, PageLink, ScreenThumb, StatusRow, Styles, Tabs, noPreviewReason } from "../components/ui";
 import { useAction, useLoad } from "../hooks";
-import { LIVE_EMPTY, LIVE_STANDBY_NOTE, NAMES } from "../names";
+import { LIVE_EMPTY, LIVE_STANDBY_NOTE, NAMES, missingSourcesText } from "../names";
 import { ROUTE } from "../routes";
 
 const EVENTS = ["screens_changed", "settings_changed"] as const;
@@ -29,6 +29,7 @@ export function ScreenBadges({ s }: { s: ScreenInfo }) {
       {s.current && <Badge tone="info" icon={<FaPlay size={9} />}>On panel</Badge>}
       {s.pinned && <Badge tone="warn" icon={<FaThumbtack size={9} />}>Pinned</Badge>}
       {s.needs_approval && <Badge tone="warn">Needs approval</Badge>}
+      {s.missing_sources?.length > 0 && <Badge tone="warn">Needs data source</Badge>}
       {!s.enabled && !s.needs_approval && <Badge>Off</Badge>}
       {s.error && <Badge tone="error">Error</Badge>}
     </>
@@ -75,6 +76,7 @@ function LiveSettings({ id }: { id: string }) {
         disabled={act.busy || s.needs_approval}
         onChange={(v) => act.run(setScreenEnabled(s.id, v))}
       />
+      {missingSourcesText(s.missing_sources) && <Note>{missingSourcesText(s.missing_sources)}</Note>}
       {s.settings_schema.length > 0 && <SettingForm screenId={s.id} schema={s.settings_schema} values={s.settings} onSave={setScreenSettings} />}
     </>
   );

@@ -20,6 +20,7 @@ sleep_watch = SleepWatcher   # logind sleep hint (docs/idle-mode.md); tests set 
 firmware_kw: dict = {}   # tests inject fetch/clock/public_key/... for the firmware updater
 catalog_kw: dict = {}   # tests inject catalog_fetch/catalog_key for the screen catalog
 setup_kw: dict = {}   # tests inject setup_fetch/wifi_run for the Settings > Connections helpers
+source_kw: dict = {}   # tests inject fetch/now/python/code_timeout for the data source packages
 WATCH_S = 1.0
 _STATUS_KEYS = ("ui_state", "current_screen", "pinned", "now_playing", "profile", "fw_version", "last_error", "last_frame_at",
                 "reconnects")
@@ -55,7 +56,7 @@ class Plugin:
 
         core = PluginCore(decky.DECKY_PLUGIN_SETTINGS_DIR, Path(decky.DECKY_PLUGIN_DIR) / "screens",
                           connect=lambda: connect(), registry_factory=lambda s: registry_factory(s),
-                          version=_version(), on_firmware=firmware_event, sleep_watch=(lambda *a: sleep_watch(*a)) if sleep_watch else None, **firmware_kw, **catalog_kw, **setup_kw)
+                          version=_version(), on_firmware=firmware_event, sleep_watch=(lambda *a: sleep_watch(*a)) if sleep_watch else None, source_kw=source_kw, **firmware_kw, **catalog_kw, **setup_kw)
         await asyncio.to_thread(core.start)
         self.core = core
         self._watch = asyncio.create_task(self._watch_status())
@@ -147,6 +148,27 @@ class Plugin:
 
     async def uninstall_package(self, screen_id):
         return await self._call("uninstall_package", screen_id, events=("screens_changed", "settings_changed"))
+
+    async def list_sources(self):
+        return await self._call("list_sources")
+
+    async def set_source_enabled(self, source_id, enabled):
+        return await self._call("set_source_enabled", source_id, enabled, events=("sources_changed", "screens_changed"))
+
+    async def approve_source(self, source_id, version, sha256):
+        return await self._call("approve_source", source_id, version, sha256, events=("sources_changed", "screens_changed"))
+
+    async def confirm_source(self, source_id, version):
+        return await self._call("confirm_source", source_id, version, events=("sources_changed", "screens_changed"))
+
+    async def set_source_settings(self, source_id, values):
+        return await self._call("set_source_settings", source_id, values, events=("sources_changed",))
+
+    async def import_source(self, source):
+        return await self._call("import_source", source, events=("sources_changed", "screens_changed"))
+
+    async def uninstall_source(self, source_id):
+        return await self._call("uninstall_source", source_id, events=("sources_changed", "screens_changed"))
 
     async def preview_screen(self, screen_id):
         return await self._call("preview_screen", screen_id)

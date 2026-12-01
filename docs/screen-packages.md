@@ -8,6 +8,8 @@ There are two tiers:
 | Declarative | `screen.json` + `assets/` | Validated, installed, **enabled**. No code runs. |
 | Code | the same + one `screen.py` | Validated, installed **disabled**, waits for the user's approval. |
 
+A screen can also show data of its own, from a [data source package](source-packages.md) (a calendar feed, a web API): list the source in `requires_sources` and bind to `ext.<id>.*`.
+
 Working examples: `decky/examples/hello-screen/` (declarative) and `decky/examples/hello-code-screen/` (code).
 All commands below run from `decky/py_modules` (or set `PYTHONPATH` to it); Python 3.11+ and the vendored Pillow are all you need.
 
@@ -34,7 +36,7 @@ def render(canvas_size, data, settings):
 ```
 
 The result must be a **648x480, 1-bit** (`Image.new("1", ...)`) PNG. Anything else becomes an error screen.
-`print()` goes to the plugin log, not the panel. Rules for code packages:
+`print()` output is discarded: it never reaches the panel, and only the last lines of it appear in the error when the process crashes. Rules for code packages:
 
 - one file only: the code must be `screen.py`; any other `.py`, `.pyc`, `.pyd`, `.so`, `.dll`, `.dylib` or `.sh` is rejected
   (the user approves one hash, so there can be only one thing to hash)

@@ -13,7 +13,9 @@ PLACEHOLDER = "--"
 #   number  int/float          series  list of numbers (oldest first)
 #   string  str                path    file path of an image on the host
 #   time    epoch secs or ISO 8601 str
-NUMBER, STRING, SERIES, PATH, TIME, BOOL = "number", "string", "series", "path", "time", "bool"
+#   ext     anything a data source package publishes as `ext.<id>.<key>`; its shape is that source's contract,
+#           so a widget accepts it wherever it binds (a bad value draws the placeholder, never an error)
+NUMBER, STRING, SERIES, PATH, TIME, BOOL, EXT = "number", "string", "series", "path", "time", "bool", "ext"
 
 # Binding-path contract shared with the data-source collectors. Numeric `system.*` metrics also
 # publish `<path>.history` (last 60 samples, oldest first). Value and history are sibling flat keys
@@ -45,14 +47,24 @@ for _p in ("cpu.load", "cpu.temp", "cpu.clock", "gpu.load", "gpu.temp", "gpu.clo
     SOURCES[f"system.{_p}.history"] = SERIES
 
 _INDEX = re.compile(r"\[\d+\]")
+# `ext.<source id>.<key>` plus an optional path into the value (`ext.ical-calendar.events[0].title`)
+_EXT = re.compile(r"ext\.([a-z0-9]+(?:-[a-z0-9]+)*)\.[a-z][a-z0-9_]*(?:[.\[].*)?")
 
 SETTING_KINDS = {"string": STRING, "enum": STRING, "number": NUMBER, "bool": BOOL}
+
+
+def ext_source_id(path: str) -> str | None:
+    """The data source package id of an `ext.<id>.<key>...` path, else None."""
+    m = _EXT.fullmatch(path)
+    return m.group(1) if m else None
 
 
 def source_kind(path: str, settings_kinds: Mapping[str, str] | None = None) -> str | None:
     """Kind of a bindable path, or None when unknown. `settings.<key>` comes from the screen's schema."""
     if path.startswith("settings."):
         return (settings_kinds or {}).get(path[len("settings."):])
+    if ext_source_id(path) is not None:
+        return EXT
     return SOURCES.get(_INDEX.sub("[n]", path))
 
 
@@ -150,7 +162,7 @@ class DataSnapshot(Mapping):
 
 # ---- templates: "CPU {system.cpu.load:.0f}%  {{literal braces}}" ------------------------
 
-_TOKEN = re.compile(r"\{\{|\}\}|\{([A-Za-z0-9_.\[\]]+)(?::([^{}]*))?\}|[{}]")
+_TOKEN = re.compile(r"\{\{|\}\}|\{([A-Za-z0-9_.\[\]-]+)(?::([^{}]*))?\}|[{}]")   # '-' is for `ext.<source-id>.<key>`
 
 
 def parse_template(s: str) -> list[str | tuple[str, str]]:

@@ -30,6 +30,7 @@ from .extract import PackageError
 RUNNER = Path(__file__).with_name("_runner.py")
 PY_MODULES = Path(__file__).resolve().parents[2]
 TIMEOUT_S = 2.0
+SOURCE_TIMEOUT_S = 20.0   # a source's poll() usually waits for the network
 MEMORY_MB = 512
 FSIZE_MB = 2
 MAX_RESPONSE_BYTES = 1024 * 1024
@@ -77,24 +78,12 @@ def _json_default(o):
     raise TypeError(f"{type(o).__name__} is not JSON serialisable")
 
 
-def run_code(code: bytes, cwd: Path, data: Mapping, settings: Mapping, *, timeout: float = TIMEOUT_S,
-             python: str | None = None, memory_mb: int = MEMORY_MB) -> Image.Image:
-    """Run `code` (the exact bytes the caller verified) and return its 648x480 1-bit image. Raises PackageError."""
+def _spawn(request: bytes, cwd: Path, label: str, timeout: float, python: str | None) -> dict:
+    """Run the child with `request` on stdin and return its parsed JSON answer. Raises PackageError (prefixed `label`) for
+    anything but a well-formed answer: no interpreter, timeout, crash, oversized output. `{"ok": false}` is returned as is."""
     py = python or find_python()
     if not py:
-        raise PackageError("screen.py: no Python interpreter found to run it (install python3)")
-    try:
-        source = code.decode("utf-8")
-        request = json.dumps({
-            "code": source, "path": str(Path(cwd) / "screen.py"), "size": [WIDTH, HEIGHT],
-            "data": data, "settings": settings, "sys_path": [str(PY_MODULES)],
-            "limits": {"memory_mb": memory_mb, "cpu_s": int(timeout) + 1, "fsize_mb": FSIZE_MB},
-        }, default=_json_default).encode()
-    except UnicodeDecodeError:
-        raise PackageError("screen.py: not valid UTF-8") from None
-    except (TypeError, ValueError) as e:
-        raise PackageError(f"data/settings are not JSON-serialisable: {e}") from None
-
+        raise PackageError(f"{label}: no Python interpreter found to run it (install python3)")
     with tempfile.TemporaryDirectory(prefix="inkterface-run-") as td:
         env = {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "HOME": td, "TMPDIR": td, "PYTHONDONTWRITEBYTECODE": "1"}
         # stdout/stderr go to files, not pipes: RLIMIT_FSIZE bounds them, so a flood cannot fill our memory.
@@ -103,11 +92,11 @@ def run_code(code: bytes, cwd: Path, data: Mapping, settings: Mapping, *, timeou
                 proc = subprocess.Popen([py, "-I", str(RUNNER)], stdin=subprocess.PIPE, stdout=out, stderr=err,
                                         cwd=cwd, env=env, start_new_session=True, close_fds=True)
             except OSError as e:
-                raise PackageError(f"screen.py: cannot start {py}: {e.strerror or e}") from None
+                raise PackageError(f"{label}: cannot start {py}: {e.strerror or e}") from None
             try:
                 proc.communicate(request, timeout=timeout)
             except subprocess.TimeoutExpired:
-                raise PackageError(f"screen.py: timed out after {timeout:g}s") from None
+                raise PackageError(f"{label}: timed out after {timeout:g}s") from None
             finally:
                 try:
                     os.killpg(proc.pid, signal.SIGKILL)   # also anything it left behind
@@ -121,19 +110,53 @@ def run_code(code: bytes, cwd: Path, data: Mapping, settings: Mapping, *, timeou
             tail = err.read().decode("utf-8", "replace").strip()
 
     if proc.returncode != 0:
-        raise PackageError(f"screen.py: process {_describe_exit(proc.returncode)}" + (f": {tail}" if tail else ""))
+        raise PackageError(f"{label}: process {_describe_exit(proc.returncode)}" + (f": {tail}" if tail else ""))
     if len(body) > MAX_RESPONSE_BYTES:
-        raise PackageError(f"screen.py: output larger than {MAX_RESPONSE_BYTES} bytes")
+        raise PackageError(f"{label}: output larger than {MAX_RESPONSE_BYTES} bytes")
     try:
         resp = json.loads(body)
-        if not resp["ok"]:
-            raise PackageError(f"screen.py: {resp['error']}")
+        if not isinstance(resp, dict) or not isinstance(resp.get("ok"), bool) or (not resp["ok"] and "error" not in resp):
+            raise ValueError
+    except ValueError:
+        raise PackageError(f"{label}: output is not a valid response") from None
+    if not resp["ok"]:
+        raise PackageError(f"{label}: {str(resp['error'])[:300]}")
+    return resp
+
+
+def _request(code: bytes, cwd: Path, name: str, memory_mb: int, timeout: float, **fields) -> bytes:
+    try:
+        return json.dumps({
+            "code": code.decode("utf-8"), "path": str(Path(cwd) / name), "sys_path": [str(PY_MODULES)],
+            "limits": {"memory_mb": memory_mb, "cpu_s": int(timeout) + 1, "fsize_mb": FSIZE_MB}, **fields,
+        }, default=_json_default).encode()
+    except UnicodeDecodeError:
+        raise PackageError(f"{name}: not valid UTF-8") from None
+    except (TypeError, ValueError) as e:
+        raise PackageError(f"data/settings are not JSON-serialisable: {e}") from None
+
+
+def run_code(code: bytes, cwd: Path, data: Mapping, settings: Mapping, *, timeout: float = TIMEOUT_S,
+             python: str | None = None, memory_mb: int = MEMORY_MB) -> Image.Image:
+    """Run `code` (the exact bytes the caller verified) and return its 648x480 1-bit image. Raises PackageError."""
+    request = _request(code, cwd, "screen.py", memory_mb, timeout, size=[WIDTH, HEIGHT], data=data, settings=settings)
+    resp = _spawn(request, cwd, "screen.py", timeout, python)
+    try:
         png = base64.b64decode(resp["png"], validate=True)
-    except PackageError:
-        raise
     except (ValueError, KeyError, TypeError):
         raise PackageError("screen.py: output is not a valid response") from None
     return _check_png(png)
+
+
+def run_source(code: bytes, cwd: Path, settings: Mapping, now: datetime.datetime, *, timeout: float = SOURCE_TIMEOUT_S,
+               python: str | None = None, memory_mb: int = MEMORY_MB) -> dict:
+    """Run `poll(settings, now)` of a data source's `source.py` (the exact bytes the caller verified) and return the dict it
+    answered, which is JSON all the way (the child serialises it). Same guardrail as run_code. Raises PackageError."""
+    request = _request(code, cwd, "source.py", memory_mb, timeout, mode="poll", settings=settings, now=now.isoformat())
+    resp = _spawn(request, cwd, "source.py", timeout, python)
+    if not isinstance(resp.get("data"), dict):
+        raise PackageError("source.py: output is not a valid response")
+    return resp["data"]
 
 
 def error_frame(title: str, message: str) -> Image.Image:

@@ -1,4 +1,4 @@
-"""Zip a screen folder the way the importer wants it: `<id>/` root, plain files, fixed timestamps."""
+"""Zip a screen (or data source) folder the way the importer wants it: `<id>/` root, plain files, fixed timestamps."""
 from __future__ import annotations
 
 import os
@@ -6,8 +6,8 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-from ..screens import load_screen
-from .extract import PackageError, load_zip
+from .extract import PackageError
+from .store import SCREEN, PackageKind
 
 _SKIP_DIRS = {"__pycache__"}
 _EPOCH = (1980, 1, 1, 0, 0, 0)   # reproducible output
@@ -26,10 +26,10 @@ def _files(folder: Path):
                 raise PackageError(f"{Path(dirpath) / name}: symlinks are not allowed in a package")
 
 
-def make_zip(folder: str | Path, out: str | Path | None = None) -> Path:
+def make_zip(folder: str | Path, out: str | Path | None = None, kind: PackageKind = SCREEN) -> Path:
     """Validate `folder` as a package, write `<out>` (default `<folder>/../<id>-<version>.zip`) and re-import it as a check."""
     folder = Path(folder).resolve()
-    screen = load_screen(folder)
+    screen = kind.load(folder)
     out = Path(out) if out else folder.parent / f"{screen.id}-{screen.version}.zip"
     try:
         with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
@@ -42,7 +42,7 @@ def make_zip(folder: str | Path, out: str | Path | None = None) -> Path:
                 info.compress_type = zipfile.ZIP_DEFLATED
                 z.writestr(info, p.read_bytes())
         with tempfile.TemporaryDirectory() as td:
-            load_zip(out, Path(td))
+            kind.load_zip(out, Path(td))
     except BaseException:
         out.unlink(missing_ok=True)
         raise

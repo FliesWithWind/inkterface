@@ -17,7 +17,7 @@ import {
   listScreens,
 } from "../api";
 import { useAction, useLoad } from "../hooks";
-import { NAMES } from "../names";
+import { NAMES, missingSourcesText } from "../names";
 import { SETTINGS_ROUTE } from "../routes";
 import { ApprovalDialog, CODE_WARNING } from "./ApprovalDialog";
 import { ErrorLine } from "./common";
@@ -180,6 +180,7 @@ function PackageSheet({ id, initial, update, setInfo, approve, reload, closeModa
         <div><dt>Id</dt><dd>{s.id}</dd></div>
       </dl>
       {s.needs_approval && <div className="ink-warn">{CODE_WARNING}</div>}
+      {missingSourcesText(s.missing_sources) && <div className="ink-warn">{missingSourcesText(s.missing_sources)}</div>}
       {update && !update.compatible && update.incompatible_reason && <div className="ink-warn">{update.incompatible_reason}</div>}
       {act.error && <div className="ink-err" role="alert">{act.error}</div>}
     </Sheet>
