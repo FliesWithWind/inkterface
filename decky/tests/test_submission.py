@@ -1,4 +1,4 @@
-"""Hackathon-submission facts that must stay true: the owner's copyright line, a prior-work disclosure limited to Valve's
+"""Public-release facts that must stay true: the owner's copyright line, a prior-work disclosure limited to Valve's
 Inkterface and third-party libraries, a Kiro section that links `.kiro/`, a no-hardware path and the Halloween screen link."""
 import re
 from pathlib import Path
