@@ -428,7 +428,7 @@ def dest(url, values=None, secret=()):
     ("https://api.example.com/v1?k={settings.key}", {}, (), "api.example.com"),
     ("https://{settings.host}/v1/{settings.key}", {"host": "api.example.org"}, (), "api.example.org"),
     ("https://{settings.sub}.example.com/x", {"sub": "eu"}, (), "eu.example.com"),
-    ("https://{settings.host}/v1", {"host": "h.example:8443"}, (), "h.example"),
+    ("https://{settings.host}/v1", {"host": "h.example:8443"}, (), "an address whose host cannot be used"),   # a port inside a host setting is not a host
     ("https://{settings.host}/v1", {}, (), "a host built from its “host” setting, which is not set yet"),
     ("https://{settings.host}/v1", {"host": "h.example"}, ("host",), "a host taken from its secret “host” setting, which cannot be shown"),
     ("https://{settings.sub}.example.com/x", {"sub": "eu"}, ("sub",), "a host taken from its secret “sub” setting, which cannot be shown"),

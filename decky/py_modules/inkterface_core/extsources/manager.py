@@ -16,7 +16,6 @@ import os
 import re
 import tempfile
 import threading
-import urllib.parse
 from pathlib import Path
 
 from ..packages import PackageError, PackageStore
@@ -25,6 +24,7 @@ from ..packages.sandbox import SOURCE_TIMEOUT_S
 from ..screens import ScreenError
 from ..screens.schema import ID_RE, resolve_settings
 from .fetch import https_fetch
+from .hosts import HostError, host_of_url
 from .manifest import SOURCE, SourcePackage, load_source
 from .sources import ExtSource, NotConfigured, build_source, expand
 
@@ -54,13 +54,15 @@ def _write_private(path: Path, doc: dict) -> None:
 
 
 def _resolved_host(pkg: SourcePackage, values: dict) -> str | None:
-    """The host a declarative source's request goes to with these values, or None when it would make no request (a setting is empty)."""
+    """The normalised host a declarative source's request goes to with these values; None when it would make no request (a setting
+    is empty). Raises HostError when the address has no usable host: nothing may be sent then."""
     if pkg.kind == "code":
         return None
     try:
-        return urllib.parse.urlsplit(expand(pkg.url, values, whole=True)).hostname
-    except (NotConfigured, ValueError):
+        url = expand(pkg.url, values, whole=True)
+    except NotConfigured:
         return None
+    return host_of_url(url)
 
 
 def _url_keys(pkg: SourcePackage) -> set[str]:
@@ -69,10 +71,11 @@ def _url_keys(pkg: SourcePackage) -> set[str]:
 
 
 def _destination(pkg: SourcePackage, values: dict) -> str:
-    """Where a declarative source sends its saved settings, for the user to read. The host of its address template, built
-    with the saved NON-secret settings; when the host comes from a secret setting, or from a setting that is not set, it says so."""
+    """Where a declarative source sends its saved settings, for the user to read: the normalised host of its address (the same
+    value that is pinned and that the request is checked against), built with the saved NON-secret settings; when the host comes
+    from a secret setting, or from a setting that is not set, it says so. The port and the path are not part of it."""
     if pkg.kind == "code":
-        return "wherever its code sends them"
+        return "wherever its code sends them, with the settings you saved (secrets included)"
     secrets = set(pkg.secret_keys)
     url = pkg.url
     whole = url.startswith("{")
@@ -84,10 +87,10 @@ def _destination(pkg: SourcePackage, values: dict) -> str:
         if values.get(k) in (None, ""):
             return f"a host built from its “{k}” setting, which is not set yet"
     try:
-        built = expand(url if whole else auth, values, whole=True)
-        return urllib.parse.urlsplit(built if whole else "//" + built).hostname or "an address it builds from its settings"
-    except (NotConfigured, ValueError):
-        return "an address it builds from its settings"
+        built = expand(url if whole else "https://" + auth, values, whole=True)
+        return host_of_url(built)
+    except (NotConfigured, HostError):
+        return "an address whose host cannot be used"
 
 
 class SourceManager:
@@ -162,18 +165,25 @@ class SourceManager:
 
     def _pin(self, pid: str, pkg: SourcePackage, keys) -> None:
         """Pin the stored values of `keys` to the host the source sends them to now ("" when it has no host yet: nothing was sent)."""
-        host = _resolved_host(pkg, self._effective(pkg)) or ""
+        host = _resolved_host(pkg, self._effective(pkg)) or ""       # HostError: the caller refuses, nothing is pinned
         pins = self._pins.setdefault(pid, {})
         for k in keys:
             pins[k] = host
 
     def _violations(self, pid: str, pkg: SourcePackage) -> list[str]:
         """Stored secrets this source would send to a host they were not pinned to. Whatever the manifest says about them."""
-        host = _resolved_host(pkg, self._effective(pkg))
+        host = _resolved_host(pkg, self._effective(pkg))           # HostError: the caller keeps the source off
         if host is None:
             return []
         stored = {k for k in self._all_secret_keys(pid, pkg) if self._values.get(pid, {}).get(k)}
         return sorted(k for k in stored & _url_keys(pkg) if self._pins.get(pid, {}).get(k) != host)
+
+    def _host_allowed(self, pid: str, pkg: SourcePackage):
+        """The check a source makes right before each request: every stored secret in its address is pinned to exactly that host."""
+        def ok(host: str) -> bool:
+            stored = {k for k in self._all_secret_keys(pid, pkg) if self._values.get(pid, {}).get(k)}
+            return all(self._pins.get(pid, {}).get(k) == host for k in stored & _url_keys(pkg))
+        return ok
 
     def _pin_legacy(self) -> None:
         """Settings files from before pins existed: trust the installed version once and pin to where it sends them now."""
@@ -188,7 +198,10 @@ class SourceManager:
             keys = self._all_secret_keys(pid, pkg)
             todo = [k for k in keys if self._values[pid].get(k) and k not in self._pins.get(pid, {})]
             if todo or (keys - set(self._secret_keys.get(pid, ()))):
-                self._pin(pid, pkg, todo)
+                try:
+                    self._pin(pid, pkg, todo)
+                except HostError:
+                    continue                          # no usable host: sync keeps the source off, there is nothing to pin
                 self._secret_keys[pid] = sorted(keys)
                 dirty = True
         if dirty:
@@ -236,7 +249,12 @@ class SourceManager:
                     except (ScreenError, PackageError) as e:
                         errors[info.id] = "; ".join(e.errors)
                         continue
-                    if self._violations(info.id, pkg):
+                    try:
+                        violations = self._violations(info.id, pkg)
+                    except HostError as e:
+                        errors[info.id] = f"not started: {e}"        # fail closed: no host, no request
+                        continue
+                    if violations:
                         # a stored secret would go to a host it was not saved for: the source waits for the user, whatever its manifest says
                         self._confirm[info.id] = {"from": info.version, "version": ""}
                         try:
@@ -258,7 +276,7 @@ class SourceManager:
                     continue
                 try:
                     src = build_source(pkg, self._effective(pkg), fetch=self._fetch, now=self._now,
-                                       secret_keys=self._all_secret_keys(pid, pkg),
+                                       secret_keys=self._all_secret_keys(pid, pkg), host_ok=self._host_allowed(pid, pkg),
                                        **({"code_for_run": (lambda p=pid: self.store.code_for_run(p)),
                                            "timeout": self._code_timeout, "python": self._python} if pkg.kind == "code" else {}))
                     reg.add(src)
@@ -420,7 +438,10 @@ class SourceManager:
             try:
                 pkg = load_source(self.store.get(pid).path, pid)
                 stored = [k for k in self._all_secret_keys(pid, pkg) if self._values.get(pid, {}).get(k)]
-                self._pin(pid, pkg, stored)          # the user saw where they go (the card says it): that is where they are pinned now
+                try:
+                    self._pin(pid, pkg, stored)      # the user saw where they go (the card says it): that is where they are pinned now
+                except HostError as e:
+                    raise PackageError(f"{pid}: cannot confirm: {e}") from None
                 self._save_values()
                 info = self.store.enable(pid)
             except BaseException:
@@ -506,9 +527,13 @@ class SourceManager:
             self._pins[pid] = pins
             if pid not in self._confirm:                  # (a value never pinned has never been sent anywhere; not while an update waits)
                 typed |= {k for k in recorded if mine.get(k) and pins.get(k) == ""}
-            self._pin(pid, pkg, typed)
             try:
+                if typed:
+                    self._pin(pid, pkg, typed)
                 self._save_values()
+            except HostError as e:
+                self._restore(snap)
+                raise PackageError(f"settings: {e} (an address must be https:// with a plain host name or address)") from None
             except OSError:
                 self._restore(snap)
                 raise

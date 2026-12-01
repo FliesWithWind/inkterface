@@ -30,6 +30,8 @@ A task is checked when its code and tests exist and pass. Requirement numbers re
     - _Requirements: 5.3, 5.6, 6.2, 6.3, 6.4, 6.5_
   - [x] 4.4 Pin each stored secret to its host, a secret stays secret, fail-closed uninstall (`test_ext_pinning.py`, stateful property test `test_ext_pinning_pbt.py`)
     - _Requirements: 6.6, 6.7, 6.8_
+  - [x] 4.5 One host reading (`extsources/hosts.py`) for the pin, the card and the request; host-only pin documented; consent text for code sources (`test_ext_hosts.py`, `test_ext_hosts_pbt.py`, `decky/test/ApprovalDialog.test.tsx`)
+    - _Requirements: 6.9, 6.10, 6.11_
 - [x] 5. Screens
   - [x] 5.1 `requires_sources` and `ext.*` bindings in the validator (`test_ext_screens.py`)
     - _Requirements: 7.1, 7.2_
