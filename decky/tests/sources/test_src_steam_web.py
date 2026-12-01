@@ -56,10 +56,10 @@ def test_full_snapshot():
     r = s.poll()
     assert r["steam.user"] == {"persona": "TestPlayer", "level": 42, "games_owned": 3, "hours_total": round(3000 / 60, 1)}
     assert r["steam.recent"] == [
-        {"appid": 730, "name": "Counter-Strike 2", "minutes_2w": 30, "minutes_total": 1500},
+        {"appid": 730, "name": "Crypt Crawler", "minutes_2w": 30, "minutes_total": 1500},
         {"appid": 892970, "name": "Valheim", "minutes_2w": 5, "minutes_total": 900}]
     assert r["steam.friends_online"] == 2  # personastate 1 and 3 online, 0 offline
-    assert r["steam.now_playing"] == {"appid": 730, "name": "Counter-Strike 2", "total_minutes": 1500,
+    assert r["steam.now_playing"] == {"appid": 730, "name": "Crypt Crawler", "total_minutes": 1500,
                                       "last_achievement": "Latest One"}
     assert s.warning is None
     assert set(r) == set(s.paths)

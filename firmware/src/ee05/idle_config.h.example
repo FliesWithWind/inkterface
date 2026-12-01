@@ -47,10 +47,10 @@
 // Steam
 // ---------------------------------------------------------------------------
 // App id used for the always-available "players now" line (no API key needed).
-// Examples: Counter-Strike 2 = 730, Dota 2 = 570, Team Fortress 2 = 440.
+// Find a game's app id in its store page URL (store.steampowered.com/app/<id>). 730 is the default.
 #define STEAM_APPID 730
 // Label shown next to the player count (keep it short for the panel).
-#define STEAM_APPNAME "CS2"
+#define STEAM_APPNAME "PLAYERS"
 
 // Optional personal stats. Leave STEAM_API_KEY empty ("") to disable them and
 // show only the public player count. To enable:

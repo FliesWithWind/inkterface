@@ -40,9 +40,9 @@ LEVEL = {"response": {"player_level": 42}}
 OWNED = {"response": {"game_count": 3, "games": [
     {"playtime_forever": 300}, {"playtime_forever": 200}, {"playtime_forever": 100}]}}
 RECENT = {"response": {"games": [
-    {"name": "Half-Life 3", "appid": 999, "playtime_2weeks": 120, "playtime_forever": 1000},
-    {"name": "Portal 3", "appid": 400, "playtime_2weeks": 60, "playtime_forever": 500},
-    {"name": "Dota 3", "appid": 570, "playtime_2weeks": 30, "playtime_forever": 9000}]}}
+    {"name": "Moth Station 2", "appid": 999, "playtime_2weeks": 120, "playtime_forever": 1000},
+    {"name": "Ghost Harbor", "appid": 400, "playtime_2weeks": 60, "playtime_forever": 500},
+    {"name": "Lantern Keep 2", "appid": 570, "playtime_2weeks": 30, "playtime_forever": 9000}]}}
 FRIENDLIST = {"friendslist": {"friends": [
     {"steamid": "1"}, {"steamid": "2"}, {"steamid": "3"}]}}
 # two online (state!=0), one of them in-game

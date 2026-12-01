@@ -20,8 +20,8 @@ def steam(tmp_path):
                                        f'"76561198999999999" {{ "PersonaName" "Other" "MostRecent" "0" "timestamp" "9" }} }}')
     F.w(root, "userdata/1234/config/localconfig.vdf", localconfig({
         220: (600, 0, 100), 730: (1500, 30, 300), 892970: (900, 5, 200), 440: (60, 30, 250), 10: (0, 0, 1)}))
-    F.w(root, "steamapps/appmanifest_730.acf", '"AppState" { "appid" "730" "name" "Counter-Strike 2" }')
-    F.w(root, "steamapps/appmanifest_440.acf", '"AppState" { "appid" "440" "name" "Team Fortress 2" }')
+    F.w(root, "steamapps/appmanifest_730.acf", '"AppState" { "appid" "730" "name" "Crypt Crawler" }')
+    F.w(root, "steamapps/appmanifest_440.acf", '"AppState" { "appid" "440" "name" "Lantern Keep" }')
     (root / "appcache/librarycache").mkdir(parents=True)
     return root
 
@@ -36,7 +36,7 @@ def test_idle_user_and_recent(steam):
     assert r["steam.user"] == {"persona": "Tester", "level": None, "games_owned": None, "hours_total": round(3060 / 60, 1)}
     # sorted by 2-week minutes desc, ties by last played: 730 and 440 both 30 -> 730 (last 300) first
     assert [x["appid"] for x in r["steam.recent"]] == [730, 440, 892970]
-    assert r["steam.recent"][0] == {"appid": 730, "name": "Counter-Strike 2", "minutes_2w": 30, "minutes_total": 1500}
+    assert r["steam.recent"][0] == {"appid": 730, "name": "Crypt Crawler", "minutes_2w": 30, "minutes_total": 1500}
     assert r["steam.recent"][2]["name"] is None  # not installed: no manifest
 
 
@@ -52,7 +52,7 @@ def test_now_playing_enriched(steam):
     s.set_now_playing("730")
     t[0] += 125
     np = s.poll()["steam.now_playing"]
-    assert np == {"appid": 730, "name": "Counter-Strike 2", "box_art_path": str(art), "session_minutes": 2,
+    assert np == {"appid": 730, "name": "Crypt Crawler", "box_art_path": str(art), "session_minutes": 2,
                   "total_minutes": 1500, "last_achievement": None}
     s.set_now_playing(730)  # same game again must not restart the session timer
     t[0] += 60

@@ -58,3 +58,18 @@ def test_no_hardware_path_and_demo_video_placeholder():
 def test_screens_section_links_the_halloween_screen():
     body = section("Screens and the Screen Store")
     assert "https://github.com/FliesWithWind/inkterface-screens/tree/main/screens/haunted-telemetry" in body and "Haunted Telemetry" in body
+
+
+def test_readme_names_the_plugin_zip_of_the_current_version():
+    version = (ROOT / "VERSION").read_text().strip()
+    assert f"`inkterface-plugin-{version}.zip`" in README and f"`plugin-v{version}`" in README
+
+
+def test_sample_data_shows_made_up_games_only():
+    """Samples render into goldens and screenshots: no real game titles (trademarks) in them."""
+    real = re.compile(r"elden|counter-strike|\bcs2\b|half-life|dota|team fortress|hades|balatro|portal \d|erdtree", re.I)
+    files = [*(ROOT / "decky" / "screens").glob("*/sample-data.json"), *(ROOT / "decky" / "screens").glob("*/screen.json"),
+             *(ROOT / "decky" / "examples").rglob("*.json"), *(ROOT / "decky" / "tests" / "sources" / "fixtures").glob("*.json"),
+             ROOT / "docs" / "screen-format.md"]
+    assert not [f.name for f in files if real.search(f.read_text(encoding="utf-8"))]
+    assert '"name": "Crypt Crawler"' in (ROOT / "decky/screens/now-playing/sample-data.json").read_text(encoding="utf-8")
