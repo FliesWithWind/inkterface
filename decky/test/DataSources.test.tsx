@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { SourceInfo } from "../src/api";
+import { SETTINGS_WARNING } from "../src/components/ApprovalDialog";
 import { DataSources, sourceState } from "../src/components/DataSources";
 import { missingSourcesText } from "../src/names";
 import { ScreensPage } from "../src/pages/ScreensPage";
@@ -153,8 +154,9 @@ describe("Data source settings and actions", () => {
     expect(c.getByRole("switch", { name: "Enabled" })).toBeDisabled();
     fireEvent.click(c.getByRole("button", { name: "Review and approve" }));
     const d = await screen.findByRole("dialog");
+    expect(within(d).getByText(SETTINGS_WARNING)).toBeInTheDocument();   // the code gets the saved settings: say so before the user approves
     for (const t of ["Author: Mallory", "Id: hello-code-source", "Version: 2.3.4", SHA, "SHA-256 of source.py:"]) expect(d).toHaveTextContent(t);
-    expect(within(d).getByRole("alert")).toHaveTextContent(/NOT sandboxed/);
+    expect(within(d).getAllByRole("alert")[0]).toHaveTextContent(/NOT sandboxed/);
     fireEvent.click(within(d).getByText("Approve and enable"));
     await waitFor(() => expect(sent("approve_source")).toEqual([["hello-code-source", "2.3.4", SHA]]));
   });
@@ -176,6 +178,7 @@ describe("Data source settings and actions", () => {
     const c = await card("iCal Calendar");
     expect(screen.getByRole("region", { name: "iCal Calendar" })).toHaveAttribute("data-state", "Needs confirmation");
     expect(c.getByText(/Updated from 1\.0\.0 to 1\.0\.1\. This version sends your saved address or key to collector\.example/)).toBeInTheDocument();
+    expect(c.getByText(/Only the host is checked: the port and the path are not\./)).toBeInTheDocument();
     expect(c.getByRole("switch", { name: "Enabled" })).toBeDisabled();
     expect(sent("confirm_source")).toEqual([]);
     fireEvent.click(c.getByRole("button", { name: "Confirm and turn on" }));

@@ -18,6 +18,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- Data sources: the host of a source's address is read one way everywhere (pin, confirmation card and request): percent-escapes, case, a trailing dot and international names are normalised, and an address with a user name or password, or with a host that does not read cleanly, is refused. A pin written in a spelling that now normalises differently asks for one more confirmation after the update; an ordinary lower-case host is unaffected.
 - `PackageStore` takes a package kind (screen or data source) and the guarded child process of `screen.py` also runs `source.py`; `Registry.add` works on a running registry and `Registry.remove` was added.
 
 - The enclosure is a remix of Valve's case, modified for the EE05, and is published on Printables under CC BY-NC-SA 4.0. Valve's original design stays MIT;

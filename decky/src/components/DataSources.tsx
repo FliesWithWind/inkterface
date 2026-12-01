@@ -64,7 +64,7 @@ function SourceCard({ s, act, open, onToggle }: { s: SourceInfo; act: Act; open:
       {s.needs_approval && <ButtonItem layout="below" disabled={act.busy} onClick={review}>Review and approve</ButtonItem>}
       {s.confirm && (
         <>
-          <Note>{`Updated from ${s.confirm.from} to ${s.confirm.version}. This version sends your saved address or key to ${s.confirm.sends_to}. It stays off until you confirm that this is right.`}</Note>
+          <Note>{`Updated from ${s.confirm.from} to ${s.confirm.version}. This version sends your saved address or key to ${s.confirm.sends_to}. Only the host is checked: the port and the path are not. It stays off until you confirm that this is right.`}</Note>
           <ButtonItem layout="below" disabled={act.busy} onClick={() => { void act.run(confirmSource(s.id, s.confirm!.version)); }}>Confirm and turn on</ButtonItem>
         </>
       )}

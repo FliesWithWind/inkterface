@@ -44,8 +44,9 @@ class SecretsNeverMove(RuleBasedStateMachine):
         self.tmp = Path(tempfile.mkdtemp(prefix="inkterface-pbt-"))
         self.allowed: dict[str, set[str]] = {}   # token -> hosts the user chose or confirmed for it (rebound by reference below)
         self.fetch = Recorder(self.allowed)
-        self.fail_saves = False
+        self.fail_next = 0            # the next N saves fail: the disk is full for a moment, then it recovers
         self.version = 0
+        self.cur = (HOSTS[0], False)   # host and mode of the version installed last
         self.mgr = self.reg = None
         self.restart()
 
@@ -60,7 +61,8 @@ class SecretsNeverMove(RuleBasedStateMachine):
         real = m._save_values
 
         def save():
-            if self.fail_saves:
+            if self.fail_next:
+                self.fail_next -= 1
                 raise OSError(28, "No space left on device")
             real()
 
@@ -98,8 +100,7 @@ class SecretsNeverMove(RuleBasedStateMachine):
         return bool(self.allowed)
 
     # -- the user's and the world's moves --------------------------------------------------------------------------------------------
-    @rule(host=st.sampled_from(HOSTS), flagged=st.booleans(), host_setting=st.booleans())
-    def install_or_upgrade(self, host, flagged, host_setting):
+    def _install(self, host, flagged, host_setting):
         self.version += 1
         url = "https://{settings.host}/v?k={settings.api_key}" if host_setting else f"https://{host}/v?k={{settings.api_key}}"
         s = [{"key": "api_key", "type": "string", "default": "", **({"secret": True} if flagged else {})}]
@@ -110,7 +111,32 @@ class SecretsNeverMove(RuleBasedStateMachine):
         try:
             self.mgr.install(p)
         except (PackageError, ScreenError, OSError):
-            pass
+            return
+        self.cur = (host, host_setting)
+
+    # Any version can follow any other, but the moves that matter are named, so that a random walk meets them within a few steps:
+    # a first install, an upgrade that keeps the host and changes whether the secret is flagged (the #12 downgrade), and one that moves the host.
+    @rule(host=st.sampled_from(HOSTS), flagged=st.booleans(), host_setting=st.booleans())
+    def install_or_upgrade(self, host, flagged, host_setting):
+        self._install(host, flagged, host_setting)
+
+    @precondition(lambda self: self.is_installed())
+    @rule(flagged=st.booleans())
+    def upgrade_same_host(self, flagged):
+        self._install(*(self.cur[0], flagged, self.cur[1]))
+
+    @precondition(lambda self: self.is_installed())
+    @rule(flagged=st.booleans())
+    def upgrade_same_host_and_click_confirm(self, flagged):
+        """A user who confirms an upgrade because nothing looks different (the host is the same): the step before the #12 downgrade bites."""
+        self._install(*(self.cur[0], flagged, self.cur[1]))
+        if self.is_pending():
+            self.confirm_pending()
+
+    @precondition(lambda self: self.is_installed())
+    @rule(flagged=st.booleans())
+    def upgrade_other_host(self, flagged):
+        self._install(*(HOSTS[1 - HOSTS.index(self.cur[0])], flagged, self.cur[1]))
 
     @precondition(lambda self: self.is_installed())
     @rule()
@@ -172,9 +198,9 @@ class SecretsNeverMove(RuleBasedStateMachine):
         except (PackageError, ScreenError, OSError):
             pass
 
-    @rule(fail=st.booleans())
-    def disk_full(self, fail):
-        self.fail_saves = fail
+    @rule(saves=st.integers(1, 3))
+    def disk_full(self, saves):
+        self.fail_next = saves
 
     @rule()
     def restart_plugin(self):
@@ -188,9 +214,13 @@ class SecretsNeverMove(RuleBasedStateMachine):
     # -- the property ----------------------------------------------------------------------------------------------------------------
     @invariant()
     def no_stored_secret_reaches_an_unconfirmed_host(self):
+        # Checked after EVERY rule, and after polling the registry first: a request only happens when something polls, and a
+        # check made only after the rules that poll missed the flag-downgrade bug of #11 even at 6000 examples (issue #14).
+        if self.is_installed():
+            self.reg.poll_due(force=True)
         assert not self.fetch.bad, f"a stored value was sent to a host nobody confirmed: {self.fetch.bad}"
 
 
 TestSecretsNeverMove = SecretsNeverMove.TestCase
-TestSecretsNeverMove.settings = settings(max_examples=400, stateful_step_count=30, derandomize=True, deadline=None,
+TestSecretsNeverMove.settings = settings(max_examples=300, stateful_step_count=30, derandomize=True, deadline=None,
                                          suppress_health_check=list(HealthCheck))

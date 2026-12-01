@@ -94,6 +94,9 @@ that a bad source cannot break my panel.
 6. WHEN the user saves a secret setting, THEN the system SHALL pin it to the host the source sends it to, and SHALL NOT send it to any other host until the user confirms that host, whatever a later version of the package declares about the setting.
 7. A value that was stored as secret SHALL stay secret (masked, scrubbed, pinned) until the user clears it, even when a later version of the package declares the setting plain.
 8. WHEN a source is uninstalled, THEN the system SHALL delete its saved values before it removes the package, so that a failure at any point leaves no value for a later package with the same id; values of a package that is not installed SHALL be dropped at start.
+9. The system SHALL read the host of an address in one way (percent-decoded, IDNA, lower case, no trailing dot, no userinfo, no port) for the pin, for the host shown to the user and for the request, SHALL connect to exactly that host, and SHALL refuse, sending nothing, an address whose host does not normalise.
+10. The documentation SHALL state that the pin covers the host only, not the port or the path.
+11. WHEN the user is asked to approve a code source, THEN the dialog SHALL state that the code receives the settings the user saved for the source, secrets included.
 
 ### Requirement 7: Screens that use sources
 

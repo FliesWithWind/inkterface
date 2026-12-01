@@ -25,6 +25,7 @@ from ..sources.netfetch import FetchError
 from ..sources.timesrc import _local_tzname
 from . import jsonpath
 from .fetch import DEFAULT_TIMEOUT_S, https_fetch
+from .hosts import HostError, host_of_url, with_host
 from .ical import IcalError, parse_ical
 from .manifest import SourcePackage
 
@@ -173,16 +174,24 @@ class ExtSource(Source):
 
 
 class _Fetching(ExtSource):
-    def __init__(self, pkg, settings, *, fetch=https_fetch, timeout: float = DEFAULT_TIMEOUT_S, now=None, secret_keys=None):
+    def __init__(self, pkg, settings, *, fetch=https_fetch, timeout: float = DEFAULT_TIMEOUT_S, now=None, secret_keys=None,
+                 host_ok: Callable[[str], bool] | None = None):
+        """`host_ok(host)`: the manager's last word on where saved secrets may go (they are pinned to a host); None = no pins."""
         super().__init__(pkg, settings, now=now, secret_keys=secret_keys)
-        self._fetch, self._timeout = fetch, timeout
+        self._fetch, self._timeout, self._host_ok = fetch, timeout, host_ok
 
     def _get(self) -> bytes:
         url = expand(self.pkg.url, self.settings, whole=True)
         if not url.lower().startswith("https://") or len(url) > MAX_URL_CHARS or any(ord(c) <= 32 or ord(c) == 127 for c in url):
             raise SourceError("the address must be an https:// address without spaces")
         try:
-            return self._fetch(url, self._timeout)
+            host = host_of_url(url)                    # the same reading of the host as the pin and the card: fail closed
+        except HostError as e:
+            raise SourceError(str(e)) from None
+        if self._host_ok is not None and not self._host_ok(host):
+            raise SourceError("this is not the host your saved settings were saved for: confirm it in Settings, Data sources")
+        try:
+            return self._fetch(with_host(url, host), self._timeout)   # and the request goes to exactly that name
         except FetchError as e:
             raise SourceError(str(e), e.status) from None
 
@@ -250,10 +259,11 @@ class CodeSource(ExtSource):
         return run_source(code, cwd, self.settings, self._now(), timeout=self._timeout, python=self._python)
 
 
-def build_source(pkg: SourcePackage, settings: dict, *, fetch=https_fetch, now=None, secret_keys=None, **code_kw) -> ExtSource:
+def build_source(pkg: SourcePackage, settings: dict, *, fetch=https_fetch, now=None, secret_keys=None, host_ok=None,
+                 **code_kw) -> ExtSource:
     """The registry source for an installed package. `settings` are the resolved values, secrets included."""
     if pkg.kind == "http_json":
-        return HttpJsonSource(pkg, settings, fetch=fetch, now=now, secret_keys=secret_keys)
+        return HttpJsonSource(pkg, settings, fetch=fetch, now=now, secret_keys=secret_keys, host_ok=host_ok)
     if pkg.kind == "ical":
-        return IcalSource(pkg, settings, fetch=fetch, now=now, secret_keys=secret_keys)
+        return IcalSource(pkg, settings, fetch=fetch, now=now, secret_keys=secret_keys, host_ok=host_ok)
     return CodeSource(pkg, settings, now=now, secret_keys=secret_keys, **code_kw)

@@ -428,14 +428,14 @@ def dest(url, values=None, secret=()):
     ("https://api.example.com/v1?k={settings.key}", {}, (), "api.example.com"),
     ("https://{settings.host}/v1/{settings.key}", {"host": "api.example.org"}, (), "api.example.org"),
     ("https://{settings.sub}.example.com/x", {"sub": "eu"}, (), "eu.example.com"),
-    ("https://{settings.host}/v1", {"host": "h.example:8443"}, (), "h.example"),
+    ("https://{settings.host}/v1", {"host": "h.example:8443"}, (), "an address whose host cannot be used"),   # a port inside a host setting is not a host
     ("https://{settings.host}/v1", {}, (), "a host built from its “host” setting, which is not set yet"),
     ("https://{settings.host}/v1", {"host": "h.example"}, ("host",), "a host taken from its secret “host” setting, which cannot be shown"),
     ("https://{settings.sub}.example.com/x", {"sub": "eu"}, ("sub",), "a host taken from its secret “sub” setting, which cannot be shown"),
     ("{settings.addr}", {"addr": "https://home.example/api"}, (), "home.example"),
     ("{settings.addr}", {"addr": "https://home.example/api"}, ("addr",), "a host taken from its secret “addr” setting, which cannot be shown"),
     ("{settings.addr}", {}, (), "a host built from its “addr” setting, which is not set yet"),
-    ("https://user:{settings.key}@h.example/x", {"key": "p"}, ("key",), "h.example"),   # a secret in the path or userinfo is not the host
+    ("https://user:{settings.key}@h.example/x", {"key": "p"}, ("key",), "an address whose host cannot be used"),   # userinfo is refused
     ("https://api.example.com/{settings.host}", {"host": "evil.example"}, (), "api.example.com"),   # a placeholder after the host cannot move it
 ])
 def test_the_confirmation_names_the_real_host(url, values, secret, want):
