@@ -222,6 +222,8 @@ Inkterface was built with [Kiro Crew](https://kiro.dev), which runs on Kiro CLI.
 * [`.kiro/hooks/`](.kiro/hooks/): after edits, run the Python, frontend and firmware host tests, and check the file-size cap.
 * `decky/tests/test_kiro_dir.py` checks that these files stay well formed and that `.kiro/` is never gitignored.
 
+**Maintained with Kiro Crew.** Kiro Crew reviews pull requests and triages issues here, using the rules in [`.kiro/steering/maintainer.md`](.kiro/steering/maintainer.md). Releases, the signing key and hardware tests stay with the maintainer, who has the final say; see [docs/maintaining.md](docs/maintaining.md).
+
 <!-- gen:support -->
 ## Support
 

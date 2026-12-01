@@ -15,7 +15,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 KIRO = ROOT / ".kiro"
 SPEC = KIRO / "specs" / "inkterface-v1"
-STEERING_REQUIRED = {"product.md", "tech.md", "structure.md", "testing.md", "device-safety.md", "decky-ui.md"}
+STEERING_REQUIRED = {"product.md", "tech.md", "structure.md", "testing.md", "device-safety.md", "decky-ui.md", "maintainer.md"}
 INCLUSION = {"always", "fileMatch", "manual", "auto"}
 TRIGGERS = {"SessionStart", "Stop", "UserPromptSubmit", "PreTaskExec", "PostTaskExec", "PreToolUse", "PostToolUse",
             "PostFileCreate", "PostFileSave", "PostFileDelete"}
@@ -138,3 +138,17 @@ def test_kiro_files_carry_no_machine_specific_paths():
     for p in KIRO.rglob("*"):
         if p.is_file():
             assert not re.search(r"/home/|/Users/|[A-Za-z]:\\\\", p.read_text(encoding="utf-8")), p
+
+
+def test_maintainer_steering_is_manual_and_states_the_review_and_triage_rules():
+    path = KIRO / "steering" / "maintainer.md"
+    assert front_matter(path)["inclusion"] == "manual"
+    text = path.read_text(encoding="utf-8")
+    for needle in ("Kiro Crew review", "Kiro Crew triage", "Never approve your own PR", "Never close a `kit-request`",
+                   "private vulnerability reporting", "INKTERFACE_SIGNING_KEY", "kit-request", "trademarks"):
+        assert needle in text, needle
+    for label in ("bug", "enhancement", "question", "kit-request", "documentation"):
+        assert f"`{label}`" in text, label
+    # the file points at docs that exist (#[[file:...]] is Kiro's include syntax)
+    refs = re.findall(r"#\[\[file:([^\]]+)\]\]", text)
+    assert refs and all((ROOT / r).is_file() for r in refs), refs

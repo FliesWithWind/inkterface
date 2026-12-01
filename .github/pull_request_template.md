@@ -2,6 +2,8 @@
 
 <!-- One or two sentences. Link the issue. -->
 
+_A Kiro Crew review will follow as a comment. The maintainer has the final say. See [docs/maintaining.md](../docs/maintaining.md)._
+
 ## Checks (CONTRIBUTING.md has the commands)
 
 - [ ] New logic has tests: the normal path and its edge cases (empty, malformed, boundary, failure). A bug fix has a test that fails without it.

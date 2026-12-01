@@ -126,6 +126,11 @@ To write one (the same steps, locally):
 `decky/tests/screens/` (refresh with `pytest decky/tests/screens --update-goldens`, then review the PNG diff). Code-tier screens are not accepted
 as built-ins. Changes to the catalog client or the Screen Store page go here (tests: `decky/tests/catalog/`, `decky/test/StorePage.test.tsx`).
 
+## Pull requests and issues
+
+Pull requests get a review from Kiro Crew (a separate session from the author), and issues get a triage comment; the maintainer has the final say.
+How that works: [docs/maintaining.md](docs/maintaining.md).
+
 ## Releases
 
 Maintainers cut releases by pushing a tag. The workflows run the full tests first.
