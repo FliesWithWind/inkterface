@@ -1,4 +1,4 @@
-# Releasing (current release: 1.0.0-beta.2)
+# Releasing (current plugin release: 1.0.0-beta.3; current firmware release: 1.0.0-beta.2)
 
 Release steps for maintainers. Background and trust model: [ota.md](ota.md). Version rules: [../CONTRIBUTING.md](../CONTRIBUTING.md#releases).
 
@@ -7,7 +7,7 @@ Two tags make two GitHub releases, both from the same commit on `main`:
 | Tag | Workflow | Release assets |
 |-----|----------|----------------|
 | `fw-v1.0.0-beta.2` | `.github/workflows/firmware-release.yml` | `inkterface-ee05-1.0.0-beta.2.bin`, `manifest.json`, `manifest.sig` |
-| `plugin-v1.0.0-beta.2` | `.github/workflows/plugin-release.yml` | `inkterface-plugin-1.0.0-beta.2.zip` |
+| `plugin-v1.0.0-beta.3` | `.github/workflows/plugin-release.yml` | `inkterface-plugin-1.0.0-beta.3.zip` |
 
 Both are marked **pre-release** by the workflows because the version has a `-` suffix. A pre-release plugin also offers
 pre-release firmware, so beta users still get firmware updates.
@@ -63,7 +63,7 @@ their sha256. If an older checkout still has them tracked, git removes them on c
 ```sh
 git push -u origin <release-branch>
 gh pr create --repo FliesWithWind/inkterface --base main --head <release-branch> \
-  --title "Release 1.0.0-beta.2" --body "See CHANGELOG.md and docs/RELEASING.md"
+  --title "Release 1.0.0-beta.3" --body "See CHANGELOG.md and docs/RELEASING.md"
 ```
 
 `ci.yml` runs on the PR: pytest (with the OTA coverage gate), the `ee05` firmware build with the host tests, and the
@@ -76,13 +76,19 @@ git log -1            # this is the commit that will be tagged
 
 ## 5. Tag and push
 
-`VERSION` and `decky/package.json` already say `1.0.0-beta.2`; both workflows refuse a tag that disagrees.
+`VERSION` and `decky/package.json` already say `1.0.0-beta.3`; both workflows refuse a tag that disagrees.
+
+1.0.0-beta.3 is a plugin-only release: the firmware image did not change since `fw-v1.0.0-beta.2` (the build differs only in
+metadata), so only the plugin is tagged and panels stay on 1.0.0-beta.2 (the table above lists the current tag of each kind).
 
 ```sh
-git tag fw-v1.0.0-beta.2
-git tag plugin-v1.0.0-beta.2
-git push origin fw-v1.0.0-beta.2 plugin-v1.0.0-beta.2
+git tag plugin-v1.0.0-beta.3
+git push origin plugin-v1.0.0-beta.3
 ```
+
+`VERSION` is shared. `firmware-release.yml` requires its tag to equal `VERSION`, so the next firmware release is tagged
+`fw-v<VERSION at that time>` (and then both tags can be pushed together, as for beta.2). Do not tag a firmware release
+for a plugin-only version.
 
 ## 6. What CI produces
 
@@ -120,7 +126,7 @@ the manifest schema, and the `.bin` size and sha256.
 
 ## 8. Install on the Steam Machine and check
 
-1. Download `inkterface-plugin-1.0.0-beta.2.zip` from the release. In Decky, enable **Developer mode**, then **Install plugin
+1. Download `inkterface-plugin-1.0.0-beta.3.zip` from the release. In Decky, enable **Developer mode**, then **Install plugin
    from ZIP file** (this needs root on the Steam Machine).
 2. Flash a new panel once over USB with the tagged firmware, so it reports the release version
    (the readme has the backup and restore steps):

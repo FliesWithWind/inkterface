@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.0.0-beta.3] - 2026-12-02
+
 ### Added
 
 - **Data source packages.** Users can add their own data to screens: a folder or zip with a `source.json` that publishes values as `ext.<id>.*` in the data snapshot
@@ -23,6 +25,12 @@ All notable changes to this project are documented here. The format follows
 
 - The enclosure is a remix of Valve's case, modified for the EE05, and is published on Printables under CC BY-NC-SA 4.0. Valve's original design stays MIT;
   the code in this repository stays MIT. The enclosure files are not in this repository.
+
+### Fixed
+
+- Firmware update checks no longer fail with a GitHub error when the shared 60-per-hour API quota is used up, for beta and stable plugins alike. The plugin now reads the newest `fw-v*`
+  release from github.com (`releases.atom`, then `releases/download/<tag>/`), which is not API-limited; the signature, tag, version and policy checks are the same as on the API path.
+  When nothing answers, the Firmware page says "GitHub limits update checks to 60 per hour per network; try again at HH:MM" instead of the raw error.
 
 ## [1.0.0-beta.2] - 2026-11-12
 
@@ -118,5 +126,7 @@ v1 replaces all of it:
 
 - Decky plugin store submission (not part of this release).
 
-[Unreleased]: https://github.com/FliesWithWind/inkterface/compare/plugin-v1.0.0-beta.1...HEAD
+[Unreleased]: https://github.com/FliesWithWind/inkterface/compare/plugin-v1.0.0-beta.3...HEAD
+[1.0.0-beta.3]: https://github.com/FliesWithWind/inkterface/compare/plugin-v1.0.0-beta.2...plugin-v1.0.0-beta.3
+[1.0.0-beta.2]: https://github.com/FliesWithWind/inkterface/compare/plugin-v1.0.0-beta.1...plugin-v1.0.0-beta.2
 [1.0.0-beta.1]: https://github.com/FliesWithWind/inkterface/releases/tag/plugin-v1.0.0-beta.1

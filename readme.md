@@ -119,7 +119,7 @@ You need a Steam Machine with Decky Loader and a built panel: the EE05 board, th
    pio run -e ee05 -t upload --upload-port <PORT>
    ```
 
-2. **Install the plugin.** Download `inkterface-plugin-1.0.0-beta.2.zip` (the asset of the `plugin-v1.0.0-beta.2` pre-release) from the
+2. **Install the plugin.** Download `inkterface-plugin-1.0.0-beta.3.zip` (the asset of the `plugin-v1.0.0-beta.3` pre-release) from the
    [releases page](https://github.com/FliesWithWind/inkterface/releases). In Decky settings turn on
    **Developer mode**, then **Install plugin from ZIP file**.
    To build the zip yourself instead (Python 3.14, Node, `g++`):
