@@ -11,12 +11,14 @@ Rate limit (60/h per public IP, shared by everyone behind it, Decky Loader and o
 request counts, a conditional one answered 304 too (that is only free with a token). So the listing is cached on disk
 (`ReleaseCache`, with ETag / Last-Modified and when it was fetched) and an automatic check younger than `fresh_s` makes no
 request at all, which keeps plugin restarts off the API. When the API says no, the cached listing - or for a stable
-plugin the github.com `releases/latest/download/` URLs, which are not API-limited - stands in. Everything that comes out
-of any path goes through the same signature check.
+plugin the github.com `releases/latest/download/` URLs, and for any plugin the newest `fw-v*` tag of the github.com
+`releases.atom` feed plus that tag's `releases/download/` URLs (none of them API-limited, and the only way for a
+pre-release plugin) - stands in. Everything that comes out of any path goes through the same signature check.
 """
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import logging
 import os
@@ -39,6 +41,7 @@ TAG_PREFIX = "fw-v"
 USER_AGENT = "inkterface-decky-plugin"
 MAX_LISTING = 4 * 1024 * 1024
 MAX_SIG = 256
+MAX_FEED = 512 * 1024   # releases.atom is ~10 entries, ~10 KB per entry at most
 LIST_PER_PAGE = 20   # shortcut: the newest fw-v release must be among the 20 newest releases; raise if plugin releases ever crowd it out
 MAX_CACHE = 256 * 1024
 MAX_CACHED_RELEASES = 50
@@ -73,7 +76,7 @@ def urllib_fetch(url: str, max_bytes: int, headers: dict | None = None, timeout:
             if len(body) > max_bytes:
                 raise TooLarge(f"response from {url} exceeds {max_bytes} bytes")
             return Response(r.status, body, {k.lower(): v for k, v in r.headers.items()})
-    except (urllib.error.URLError, OSError, ValueError) as e:  # TimeoutError, http.client errors, ssl
+    except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException) as e:  # TimeoutError, InvalidURL, ssl
         raise NetworkError(f"cannot reach GitHub: {tls.describe(e)}") from None
 
 
@@ -261,12 +264,10 @@ def find_release(
         stale = cache.load(f"{API}/repos/{repo}/releases?per_page={LIST_PER_PAGE}") if cache else None
         if stale is not None:
             listing = stale["releases"]
-        elif include_prerelease:   # releases/latest never points at a pre-release
-            raise
         else:
             try:
-                return _from_latest(fetch, public_key, plugin_version, installed_fw, repo)
-            except (BadResponse, NetworkError):   # e.g. the newest release is a plugin one: report the limit
+                return _without_api(fetch, public_key, plugin_version, installed_fw, repo, include_prerelease)
+            except (BadResponse, NetworkError, TooLarge, RateLimited):   # nothing answered: report the API limit
                 raise e from None
 
     best = None
@@ -313,17 +314,85 @@ def find_release(
     return Release(tag, m, urls[m.asset], page if isinstance(page, str) else "")
 
 
-def _from_latest(fetch: Fetch, public_key: bytes | None, plugin_version: str, installed_fw: str, repo: str) -> Release | None:
-    """No API: github.com/<repo>/releases/latest/download/{manifest.json,manifest.sig} (not API-rate-limited).
+def _without_api(fetch: Fetch, public_key: bytes | None, plugin_version: str, installed_fw: str, repo: str,
+                 include_prerelease: bool) -> Release | None:
+    """The newest release without api.github.com (it is rate limited): github.com only, nothing there is API-limited.
+
+    A stable plugin first asks `releases/latest/download/` (GitHub itself skips pre-releases there); it and a
+    pre-release plugin (`latest` never points at a pre-release) then take the newest tag of the releases feed. Only
+    fetch / parse failures fall through to the next path; a bad signature or a failed policy check is raised.
+    """
+    if not include_prerelease:
+        try:
+            return _from_github_com(fetch, public_key, plugin_version, installed_fw, repo)
+        except (BadResponse, NetworkError, TooLarge):   # e.g. the newest release is a plugin one
+            pass
+    tag = _newest_in_feed(fetch, repo, include_prerelease)
+    return _from_github_com(fetch, public_key, plugin_version, installed_fw, repo, tag)
+
+
+# Atom: the entry's own <link rel="alternate" href=".../releases/tag/<tag>"/>. The release notes in <content> are
+# entity-escaped, so a literal <link> in them cannot be forged; the regex (not an XML parser) also takes no entities.
+# Every pattern is linear on hostile input (`[^<>]*`: a tag cannot contain another `<`); comments and CDATA are cut out first,
+# since a <link> inside them is text, not an entry.
+_FEED_LINK = re.compile(r"<link\b[^<>]*>")
+_FEED_HREF = re.compile(r'\bhref="([^"\s<>]{1,300})"')
+_FEED_INERT = re.compile(r"<!--|<!\[CDATA\[")
+
+
+def _strip_inert(text: str) -> str:
+    """`text` without comments and CDATA sections (an unterminated one swallows the rest). One pass, no backtracking."""
+    out, i = [], 0
+    while (m := _FEED_INERT.search(text, i)):
+        out.append(text[i:m.start()])
+        end = text.find("-->" if m.group() == "<!--" else "]]>", m.end())
+        if end < 0:
+            return "".join(out)
+        i = end + 3
+    out.append(text[i:])
+    return "".join(out)
+
+
+def _newest_in_feed(fetch: Fetch, repo: str, include_prerelease: bool) -> str:
+    """Tag of the newest `fw-v<semver>` release in github.com/<repo>/releases.atom, a pre-release one only if asked.
+
+    shortcut: the feed lists only the ~10 newest releases of any kind; raise the fallback's reach (or add a token) if
+    plugin releases ever crowd every firmware release out of it.
+    """
+    body = _get(fetch, f"https://github.com/{repo}/releases.atom", MAX_FEED, "the release feed")
+    prefix = f"https://github.com/{repo}/releases/tag/"
+    best = None
+    for link in _FEED_LINK.findall(_strip_inert(body.decode("utf-8", "replace"))):
+        h = _FEED_HREF.search(link)
+        if not h or not h.group(1).startswith(prefix + TAG_PREFIX):
+            continue
+        tag = h.group(1)[len(prefix):]
+        try:
+            key = M.semver(tag[len(TAG_PREFIX):])
+        except ValueError:
+            continue
+        if (include_prerelease or key[3][0] == 1) and (best is None or key > best[0]):
+            best = (key, tag)
+    if best is None:
+        raise BadResponse("no firmware release in the release feed")
+    return best[1]
+
+
+def _from_github_com(fetch: Fetch, public_key: bytes | None, plugin_version: str, installed_fw: str, repo: str,
+                     tag: str | None = None) -> Release | None:
+    """github.com/<repo>/releases/{download/<tag>|latest/download}/{manifest.json,manifest.sig}, no API.
 
     Same trust as the listing path: the signature is verified before the manifest is read, and the tag and download
-    URL are derived from the SIGNED version. shortcut: "latest" is the newest non-pre-release of ANY kind, so this only
-    works while that is a firmware release (a plugin release newer than it makes it 404 -> caller reports the limit).
+    URL are derived from the SIGNED version (which must be the tag's, if one was named).
+    shortcut: with no `tag`, "latest" is the newest non-pre-release of ANY kind, so this only works while that is a
+    firmware release (a plugin release newer than it makes it 404 -> the caller moves on to the feed).
     """
-    base = f"https://github.com/{repo}/releases/latest/download/"
+    base = f"https://github.com/{repo}/releases/" + (f"download/{tag}/" if tag else "latest/download/")
     mraw = _get(fetch, base + MANIFEST_ASSET, M.MAX_MANIFEST, MANIFEST_ASSET)
     sig = _get(fetch, base + SIG_ASSET, MAX_SIG, SIG_ASSET)
     m = M.verify_and_parse(mraw, sig, public_key)
+    if tag and m.version != tag[len(TAG_PREFIX):]:
+        raise BadManifest(f"manifest is for {m.version} but the release tag is {tag}")
     installed = M.installed_version(installed_fw) if installed_fw else None
     if not M.check_policy(m, plugin_version=plugin_version, installed=installed):
         return None

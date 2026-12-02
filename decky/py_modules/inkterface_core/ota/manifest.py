@@ -21,7 +21,7 @@ SIG_LEN = 64  # manifest.sig is the raw 64-byte ed25519 signature, no encoding
 _SEMVER = re.compile(
     r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)"
     r"(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?"
-    r"(?:\+[0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*)?$"
+    r"(?:\+[0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*)?\Z"
 )
 _DEV = re.compile(r"^0\.0\.0-dev(?:\+|$)")  # what a dev build reports; never a release version
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")

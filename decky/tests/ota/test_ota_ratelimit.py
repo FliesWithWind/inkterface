@@ -251,11 +251,234 @@ def test_latest_download_keeps_the_policy_checks(gh):
         find(gh)
 
 
-def test_prerelease_plugin_does_not_use_latest_download(gh):
+# --- rate limited, no cache: the releases.atom feed (works for pre-release plugins) ----------------
+FEED = f"https://github.com/{G.REPO}/releases.atom"
+PRE = "1.0.0-beta.2"
+PRE_IMG = make_image(9_000, 7)
+
+
+def entry(tag, repo=G.REPO, scheme="https"):
+    return (f'<entry><id>tag:github.com,2008:Repository/1/{tag}</id>'
+            f'<link rel="alternate" type="text/html" href="{scheme}://github.com/{repo}/releases/tag/{tag}"/>'
+            f'<title>{tag}</title><content type="html">&lt;a href=&quot;https://github.com/{repo}/releases/tag/fw-v9.9.9&quot;&gt;'
+            f'&lt;link href=&quot;https://github.com/{repo}/releases/tag/fw-v9.9.9&quot;/&gt;</content></entry>')
+
+
+def feed(gh, *tags, raw=None):
+    gh.routes[FEED] = raw if raw is not None else ('<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom">'
+                                                   + "".join(entry(t) for t in tags) + "</feed>").encode()
+    gh.routes[LIST_URL] = LIMITED
+
+
+def pre_find(gh, cache=None, **kw):
+    kw.setdefault("installed_fw", "1.0.0-beta.1")
+    return G.find_release(gh, PUB, plugin_version=PRE, include_prerelease=True, cache=cache,
+                          **{"installed_fw": kw.pop("installed_fw"), **kw})
+
+
+def test_prerelease_plugin_uses_the_feed_when_rate_limited(gh, cache):
+    gh.publish(PRE, PRE_IMG, doc=manifest_doc(PRE_IMG, PRE, min_plugin_version="0.0.1"))
+    feed(gh, "plugin-v1.0.0-beta.2", f"fw-v{PRE}", "plugin-v1.0.0-beta.1")   # a plugin release comes first
+    r = pre_find(gh, cache)
+    assert r.tag == f"fw-v{PRE}" and r.manifest.version == PRE
+    assert r.bin_url == dl_url(f"fw-v{PRE}", f"inkterface-ee05-{PRE}.bin")
+    assert r.page_url == f"https://github.com/{G.REPO}/releases/tag/fw-v{PRE}"
+    assert cache.limited is not None
+    assert all(not u.startswith(LATEST) for u, _ in gh.calls)   # latest never points at a pre-release
+    assert gh.calls[-3][0] == FEED
+    assert G.download_image(gh, r) == PRE_IMG
+
+
+def test_the_newest_semver_wins_whatever_the_feed_order(gh):
+    for v in ("1.0.0-beta.2", "1.0.0-beta.10", "1.0.0-alpha.1"):
+        gh.publish(v, PRE_IMG, doc=manifest_doc(PRE_IMG, v, min_plugin_version="0.0.1"))
+    feed(gh, "fw-v1.0.0-beta.2", "fw-v1.0.0-beta.10", "fw-v1.0.0-alpha.1")
+    assert pre_find(gh, installed_fw="1.0.0-alpha.1").tag == "fw-v1.0.0-beta.10"
+
+
+def test_stable_plugin_without_a_usable_latest_takes_the_newest_stable_tag_from_the_feed(gh):
+    for v in ("1.2.0", "1.1.0", "1.3.0-beta.1"):
+        gh.publish(v, IMG if v != "1.3.0-beta.1" else PRE_IMG, **({} if v != "1.3.0-beta.1" else
+                   {"doc": manifest_doc(PRE_IMG, v)}))
+    feed(gh, "plugin-v2.0.0", "fw-v1.3.0-beta.1", "fw-v1.1.0", "fw-v1.2.0")   # latest/download 404s: not set up
+    r = find(gh)
+    assert r.tag == "fw-v1.2.0"                                  # a pre-release is never offered to a stable plugin
+    assert LATEST + "manifest.json" in [u for u, _ in gh.calls]  # tried first, then the feed
+
+
+def test_stable_plugin_with_a_working_latest_does_not_read_the_feed(gh):
     latest_routes(gh)
+    assert find(gh).tag == "fw-v1.2.0"
+    assert all(u != FEED for u, _ in gh.calls)
+
+
+def test_the_feed_path_keeps_the_policy_checks(gh):
+    gh.publish(PRE, PRE_IMG, doc=manifest_doc(PRE_IMG, PRE, min_plugin_version="0.0.1"))
+    feed(gh, f"fw-v{PRE}")
+    assert pre_find(gh, installed_fw=PRE) is None                                  # up to date
+    with pytest.raises(E.Downgrade):
+        pre_find(gh, installed_fw="2.0.0")
+    gh.publish(PRE, PRE_IMG, doc=manifest_doc(PRE_IMG, PRE, min_plugin_version="9.0.0"))
+    with pytest.raises(E.PluginTooOld):
+        pre_find(gh)
+
+
+def test_a_broken_newest_feed_release_is_never_replaced_by_an_older_one(gh):
+    gh.publish("1.0.0-beta.1", PRE_IMG, doc=manifest_doc(PRE_IMG, "1.0.0-beta.1", min_plugin_version="0.0.1"))
+    feed(gh, "fw-v1.0.0-beta.2", "fw-v1.0.0-beta.1")   # beta.2 has no manifest yet (404)
     with pytest.raises(E.RateLimited):
-        find(gh, include_prerelease=True)
-    assert all(not u.startswith(LATEST) for u, _ in gh.calls)
+        pre_find(gh, installed_fw="0.9.0")
+    assert all("beta.1" not in u for u, _ in gh.calls)
+
+
+@pytest.mark.parametrize("seed", [OTHER_SEED])
+def test_feed_path_is_signature_gated(gh, seed):
+    gh.publish(PRE, PRE_IMG, seed=seed, doc=manifest_doc(PRE_IMG, PRE, min_plugin_version="0.0.1"))
+    feed(gh, f"fw-v{PRE}")
+    with pytest.raises(E.BadSignature):                 # another key
+        pre_find(gh)
+    gh.publish(PRE, PRE_IMG, doc=manifest_doc(PRE_IMG, PRE, min_plugin_version="0.0.1"))
+    good = gh.routes[dl_url(f"fw-v{PRE}", "manifest.json")]
+    gh.routes[dl_url(f"fw-v{PRE}", "manifest.json")] = good.replace(b"Faster", b"Slower")
+    with pytest.raises(E.BadSignature):                 # tampered
+        pre_find(gh)
+    gh.routes[dl_url(f"fw-v{PRE}", "manifest.json")] = good
+    gh.routes[dl_url(f"fw-v{PRE}", "manifest.sig")] = b"\0" * 64
+    with pytest.raises(E.BadSignature):                 # bad signature bytes
+        pre_find(gh)
+    gh.routes[dl_url(f"fw-v{PRE}", "manifest.sig")] = sign_doc(manifest_doc(PRE_IMG, PRE, min_plugin_version="0.0.1"))[1]
+    with pytest.raises(E.NoTrustKey):
+        G.find_release(gh, None, plugin_version=PRE, installed_fw="1.0.0-beta.1", include_prerelease=True)
+
+
+def test_feed_tag_must_match_the_signed_version(gh):
+    gh.publish("1.0.0-beta.3", PRE_IMG, doc=manifest_doc(PRE_IMG, "1.0.0-beta.3", min_plugin_version="0.0.1"))
+    for n in ("manifest.json", "manifest.sig"):   # the beta.3 release is served under the beta.4 tag
+        gh.routes[dl_url("fw-v1.0.0-beta.4", n)] = gh.routes[dl_url("fw-v1.0.0-beta.3", n)]
+    feed(gh, "fw-v1.0.0-beta.4")
+    with pytest.raises(E.BadManifest, match="beta.4"):
+        pre_find(gh)
+
+
+def test_signature_is_checked_before_the_manifest_is_read(gh):
+    gh.publish(PRE, PRE_IMG, doc=manifest_doc(PRE_IMG, PRE), sig=b"\0" * 64)
+    gh.routes[dl_url(f"fw-v{PRE}", "manifest.json")] = b"{ not json at all"   # unsigned garbage
+    feed(gh, f"fw-v{PRE}")
+    with pytest.raises(E.BadSignature):   # not BadManifest: nothing is parsed before the signature passes
+        pre_find(gh)
+
+
+@pytest.mark.parametrize("raw", [
+    b"", b"not xml at all", b"\xff\xfe\x00<link", b"<feed></feed>", b"<feed><entry></entry></feed>",
+    b'<link rel="alternate" href="https://github.com/other/repo/releases/tag/fw-v1.0.0-beta.2"/>',   # another repo
+    b'<link rel="alternate" href="http://github.com/FliesWithWind/inkterface/releases/tag/fw-v1.0.0-beta.2"/>',  # http
+    b'<link href="https://evil.example/FliesWithWind/inkterface/releases/tag/fw-v1.0.0-beta.2"/>',
+    b'<link href="https://github.com/FliesWithWind/inkterface/releases/tag/fw-vnot.semver"/>',
+    b'<link href="https://github.com/FliesWithWind/inkterface/releases/tag/plugin-v1.0.0-beta.2"/>',
+    b'<link href="https://github.com/FliesWithWind/inkterface/releases/tag/fw-v1.0.0-beta.2/../x"/>',
+    b'<link href="https://github.com/FliesWithWind/inkterface/releases/tag/fw-v1.0.0-beta.2?x=1"/>',
+    b"<link " + b"x" * 5000,
+    b'<link href="https://github.com/FliesWithWind/inkterface/releases/tag/fw-v1.0.0-beta.2\n"/>',   # trailing newline
+    b'<link href="https://github.com/FliesWithWind/inkterface/releases/tag/fw-v1.0.0-beta.2\r\n"/>',
+    b'<link href="https://github.com/FliesWithWind/inkterface/releases/tag/fw-v1.0.0-beta.2 "/>',
+    b'<![CDATA[<link href="https://github.com/FliesWithWind/inkterface/releases/tag/fw-v1.0.0-beta.2"/>]]>',
+    b'<!-- <link href="https://github.com/FliesWithWind/inkterface/releases/tag/fw-v1.0.0-beta.2"/> -->',
+    b'<![CDATA[ never closed <link href="https://github.com/FliesWithWind/inkterface/releases/tag/fw-v1.0.0-beta.2"/>',
+])
+def test_a_malformed_feed_reports_the_rate_limit(gh, raw):
+    gh.publish(PRE, PRE_IMG, doc=manifest_doc(PRE_IMG, PRE, min_plugin_version="0.0.1"))
+    feed(gh, raw=raw)
+    with pytest.raises(E.RateLimited) as e:
+        pre_find(gh)
+    assert e.value.retry_at == 1893456000.0
+    assert not any("/releases/download/" in u for u, _ in gh.calls)   # nothing was fetched from a forged tag
+
+
+def test_forged_links_in_cdata_and_comments_are_ignored_but_real_ones_next_to_them_are_not(gh):
+    for v in ("1.0.0-beta.2", "1.0.0-beta.9"):
+        gh.publish(v, PRE_IMG, doc=manifest_doc(PRE_IMG, v, min_plugin_version="0.0.1"))
+    forged = ('<![CDATA[<link href="https://github.com/%s/releases/tag/fw-v1.0.0-beta.9"/>]]>'
+              '<!-- <link href="https://github.com/%s/releases/tag/fw-v1.0.0-beta.9"/> -->') % (G.REPO, G.REPO)
+    feed(gh, raw=f"<feed>{forged}{entry('fw-v1.0.0-beta.2')}<!-- a -->{forged}</feed>".encode())
+    assert pre_find(gh, installed_fw="1.0.0-beta.1").tag == "fw-v1.0.0-beta.2"
+    assert all("beta.9" not in u for u, _ in gh.calls)
+
+
+def test_strip_inert_is_exact():
+    assert G._strip_inert("a<!--x-->b<![CDATA[y]]>c<!--z") == "abc"
+    assert G._strip_inert("a<![CDATA[<!-- ]]>b-->c") == "ab-->c"   # a comment opener inside CDATA is CDATA
+    assert G._strip_inert("plain") == "plain" and G._strip_inert("") == ""
+
+
+@pytest.mark.parametrize("unit", [b"<link ", b'<link href="', b'href="', b"<!--", b"<![CDATA[", b"<link <!-- ", b"<link href='x' <"])
+def test_a_hostile_feed_of_the_maximum_size_parses_fast(gh, unit):
+    import time
+    raw = (unit * (G.MAX_FEED // len(unit)))[:G.MAX_FEED]
+    feed(gh, raw=raw)
+    t = time.perf_counter()
+    with pytest.raises(E.RateLimited):
+        pre_find(gh)
+    assert time.perf_counter() - t < 0.5
+
+
+def test_a_semver_with_a_trailing_newline_or_space_is_rejected():
+    from inkterface_core.ota import manifest as M
+    for v in ("1.0.0\n", "1.0.0-beta.2\n", "1.0.0\r\n", "1.0.0 "):
+        with pytest.raises(ValueError):
+            M.semver(v)
+
+
+def test_urllib_fetch_turns_an_invalid_url_into_a_network_error(monkeypatch):
+    import http.client
+
+    def boom(*a, **k):
+        raise http.client.InvalidURL("URL can't contain control characters")
+
+    monkeypatch.setattr(G.urllib.request, "urlopen", boom)
+    with pytest.raises(E.NetworkError):
+        G.urllib_fetch("https://github.com/x", 10)
+
+
+def test_an_oversized_feed_reports_the_rate_limit(gh):
+    gh.publish(PRE, PRE_IMG, doc=manifest_doc(PRE_IMG, PRE, min_plugin_version="0.0.1"))
+    feed(gh, raw=entry(f"fw-v{PRE}").encode() + b" " * G.MAX_FEED)
+    with pytest.raises(E.RateLimited):
+        pre_find(gh)
+    assert gh.calls[1] == (FEED, G.MAX_FEED)   # the cap is what is passed to fetch
+
+
+def test_feed_over_http_is_never_requested():
+    sent = []
+
+    def fetch(url, n, headers=None):
+        sent.append(url)
+        return G.Response(403, b"", {"x-ratelimit-remaining": "0"}) if "api.github.com" in url else G.Response(404)
+
+    with pytest.raises(E.RateLimited):
+        G.find_release(fetch, PUB, plugin_version=PRE, installed_fw="", include_prerelease=True, repo="a/b")
+    assert all(u.startswith("https://") for u in sent) and "https://github.com/a/b/releases.atom" in sent
+
+
+def test_no_network_at_all_reports_the_rate_limit(gh):
+    gh.routes[LIST_URL] = LIMITED
+    gh.routes[FEED] = E.NetworkError("offline")
+    with pytest.raises(E.RateLimited) as e:
+        pre_find(gh)
+    assert e.value.retry_at == 1893456000.0
+    gh.routes[FEED] = G.Response(502)
+    with pytest.raises(E.RateLimited):
+        pre_find(gh)
+    gh.routes[FEED] = LIMITED          # github.com limiting the feed too
+    with pytest.raises(E.RateLimited):
+        pre_find(gh)
+
+
+def test_a_cached_listing_still_comes_before_the_feed(gh, cache):
+    gh.listing([gh.publish("1.2.0", IMG)], etag='"a"')
+    find(gh, cache)
+    gh.routes[LIST_URL] = LIMITED
+    gh.calls.clear()
+    assert find(gh, cache).tag == "fw-v1.2.0" and all(u != FEED for u, _ in gh.calls)
 
 
 def test_latest_download_missing_reports_the_rate_limit(gh):

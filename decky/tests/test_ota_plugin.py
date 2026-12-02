@@ -679,7 +679,7 @@ def test_rate_limit_retry_after_is_shown_and_honoured(rig):
     rig.core.firmware.tick()
     c = rig.fw["check"]
     assert c["ok"] is False and c["error_kind"] == "RateLimited" and "rate limit" in c["error"]
-    assert c["retry_at"] == t0 + 1800 and "60 anonymous requests per hour" in c["limit_message"]
+    assert c["retry_at"] == t0 + 1800 and "60 per hour per network" in c["limit_message"]
     assert c["next_at"] == t0 + 3600
     assert rig.fw["latest"]["version"] == "1.2.0"   # the known update stays visible
     n = n_listing(rig)
@@ -714,7 +714,7 @@ def test_rate_limited_with_a_cache_keeps_working_from_the_cache_and_does_not_hit
         r.core.firmware.tick()
         c = r.fw["check"]
         assert c["ok"] is True and c["error"] is None and c["retry_at"] == t0 + 600
-        assert "last known release" in c["limit_message"]
+        assert "60 per hour per network" in c["limit_message"]
         assert r.fw["latest"]["version"] == "1.2.0" and r.fw["update_available"] is True
         assert c["next_at"] == t0 + 24 * 3600   # the daily cadence is unchanged
         n = n_listing(r)
@@ -745,6 +745,32 @@ def test_rate_limited_without_a_cache_uses_the_github_com_download_url(rig):
     rig.clock.t += 24 * 3600
     rig.gh.routes[latest + "manifest.json"] = rig.gh.routes[latest + "manifest.json"].replace(b"Faster", b"Slower")
     assert rig.check()["check"]["error_kind"] == "BadSignature"
+
+
+def test_rate_limited_prerelease_plugin_still_finds_the_release_through_the_feed(tmp_path):
+    # every release today is a pre-release: the API limit must not turn into a hard error for a beta plugin
+    with Rig(tmp_path, publish=None, version="1.0.0-beta.2", installed="1.0.0-beta.1") as r:
+        r.publish("1.0.0-beta.2", prerelease=True, doc=H.manifest_doc(IMAGE, "1.0.0-beta.2", min_plugin_version="0.0.1"))
+        r.gh.routes[f"https://github.com/{github.REPO}/releases.atom"] = (
+            f'<feed><entry><link rel="alternate" href="https://github.com/{github.REPO}/releases/tag/fw-v1.0.0-beta.2"/>'
+            "</entry></feed>").encode()
+        r.gh.routes[LIST] = LIMITED(**{"retry-after": "600"})
+        r.clock.t += 24 * 3600
+        c = r.check()["check"]
+        assert c["ok"] is True and c["error"] is None and c["retry_at"] is not None
+        assert "60 per hour per network" in c["limit_message"]
+        assert r.fw["latest"]["version"] == "1.0.0-beta.2" and r.fw["update_available"] is True
+
+
+def test_a_hostile_feed_ends_in_the_friendly_rate_limit_message_never_raw_exception_text(tmp_path):
+    with Rig(tmp_path, publish=None, version="1.0.0-beta.2", installed="1.0.0-beta.1") as r:
+        r.gh.routes[f"https://github.com/{github.REPO}/releases.atom"] = (
+            f'<feed><link href="https://github.com/{github.REPO}/releases/tag/fw-v1.0.0-beta.2\n"/></feed>').encode()
+        r.gh.routes[LIST] = LIMITED(**{"retry-after": "600"})
+        r.clock.t += 24 * 3600
+        c = r.check()["check"]
+        assert c["ok"] is False and c["error_kind"] == "RateLimited" and c["retry_at"] is not None
+        assert c["limit_message"] == FW.LIMIT_MSG and "unexpected" not in c["error"] and "InvalidURL" not in c["error"]
 
 
 @pytest.mark.parametrize("route,kind", [

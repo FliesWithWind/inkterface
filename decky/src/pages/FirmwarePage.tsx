@@ -10,12 +10,15 @@ const BUSY = ["downloading", "preparing", "sending", "confirming"];
 
 const when = (t: number | null) => (t ? new Date(t * 1000).toLocaleString() : "never");
 
-/** "GitHub allows 60 … used them up. Checks work again at 14:05 (in about 12 min)." */
+/** "GitHub limits update checks to 60 per hour per network; try again at 14:05 (in about 12 min)." */
 export function limitLine(c: FirmwareStatus["check"], now = Date.now()): string {
   const at = c.retry_at;
   const mins = at ? Math.max(1, Math.ceil((at * 1000 - now) / 60000)) : 0;
   const t = at ? new Date(at * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
-  return `${c.limit_message} ${at ? `Checks work again at ${t} (in about ${mins} min).` : "Try again in about an hour."}`;
+  const again = at ? `at ${t} (in about ${mins} min)` : "in about an hour";
+  return c.ok
+    ? `${c.limit_message}; showing the latest release found. Try again ${again}.`
+    : `Could not check for updates. ${c.limit_message}; try again ${again}.`;
 }
 
 function Progress({ fw, onCancel, cancelling }: { fw: FirmwareStatus; onCancel: () => void; cancelling: boolean }) {
@@ -122,7 +125,7 @@ export function FirmwarePage() {
         <Field label="Latest">{latest ? latest.version : fw.check.ok === false ? "unknown" : "no release published"}</Field>
         <Field label="Last checked">{when(fw.check.at)}</Field>
         {fw.check.limit_message ? (
-          fw.check.ok ? <Note>{limitLine(fw.check)}</Note> : <ErrorLine error={`Could not check for updates. ${limitLine(fw.check)}`} />
+          fw.check.ok ? <Note>{limitLine(fw.check)}</Note> : <ErrorLine error={limitLine(fw.check)} />
         ) : (
           <ErrorLine error={fw.check.error && !noKey ? `Could not check for updates: ${fw.check.error}` : null} />
         )}

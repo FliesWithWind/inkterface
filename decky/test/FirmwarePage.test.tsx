@@ -332,25 +332,25 @@ describe("FirmwarePage: outcomes", () => {
 });
 
 describe("FirmwarePage: GitHub rate limit", () => {
-  const msg = "GitHub allows 60 anonymous requests per hour per network, and this network has used them up.";
+  const msg = "GitHub limits update checks to 60 per hour per network";
   const at = Math.floor(Date.now() / 1000) + 12 * 60;
 
   it("says when checking works again instead of the raw error", async () => {
     await ready({ check: { ...firmware().check, ok: false, error: "GitHub rate limit hit while fetching the release list", error_kind: "RateLimited", retry_at: at, limit_message: msg } });
     const alert = screen.getByRole("alert");
-    expect(alert).toHaveTextContent("Could not check for updates. GitHub allows 60 anonymous requests per hour");
-    expect(alert).toHaveTextContent(/Checks work again at .+ \(in about 1[12] min\)\./);
+    expect(alert).toHaveTextContent("Could not check for updates. GitHub limits update checks to 60 per hour per network; try again at");
+    expect(alert).toHaveTextContent(/try again at .+ \(in about 1[12] min\)\./);
     expect(alert).not.toHaveTextContent("while fetching");
   });
 
   it("is a plain note, not an error, when the cached release still answered", async () => {
-    await ready({ check: { ...firmware().check, retry_at: at, limit_message: `${msg} Showing the last known release.` } });
+    await ready({ check: { ...firmware().check, retry_at: at, limit_message: msg } });
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(screen.getByText(/Showing the last known release\. Checks work again at/)).toBeInTheDocument();
+    expect(screen.getByText(/showing the latest release found\. Try again at/)).toBeInTheDocument();
   });
 
   it("falls back to an hour when GitHub gave no reset time", async () => {
     await ready({ check: { ...firmware().check, ok: false, error: "x", retry_at: null, limit_message: msg } });
-    expect(screen.getByRole("alert")).toHaveTextContent("Try again in about an hour.");
+    expect(screen.getByRole("alert")).toHaveTextContent("try again in about an hour.");
   });
 });

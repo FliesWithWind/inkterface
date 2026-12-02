@@ -30,9 +30,13 @@ plugin start reuses a list younger than 24 h with no request, so restarts cost n
 (1 per hour after a failure). A manual check asks GitHub (conditionally) but not twice within 60 s. On 403/429 with
 `X-RateLimit-Remaining: 0` or `Retry-After`, no request is sent before the reset time (`Retry-After` wins over `X-RateLimit-Reset`;
 a reset more than 2 h away is capped) and the Firmware page says when checking works again. While limited the cached list is used;
-with no cache a stable plugin reads the newest release from `github.com/<repo>/releases/latest/download/manifest.{json,sig}`, which
-is not API-limited (it only works while the newest non-pre-release is a firmware release). Every path ends in the same signature
-check.
+with no cache the plugin goes to github.com, which is not API-limited: a stable plugin reads
+`github.com/<repo>/releases/latest/download/manifest.{json,sig}` (only works while the newest non-pre-release is a firmware release);
+otherwise, and always for a pre-release plugin (`latest` never points at a pre-release), it takes the newest `fw-v<semver>` tag from
+`github.com/<repo>/releases.atom` (https only, 512 KB cap, a pre-release tag only for a pre-release plugin) and reads
+`releases/download/<tag>/manifest.{json,sig}`. Only the newest tag is tried, never an older one, and its signed version must be the
+tag's. If none of that answers, the page says "GitHub limits update checks to 60 per hour per network; try again at HH:MM". Every path
+ends in the same signature check.
 
 Plugin wiring (see [plugin-ui.md](plugin-ui.md#firmware-updates)): `inkterface_core/firmware.py` (`FirmwareManager`, owned by
 `PluginCore`) checks at start and every 24 h, exposes `get_firmware_status` / `check_firmware` / `install_firmware` / `cancel_firmware_install` and
