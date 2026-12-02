@@ -28,8 +28,7 @@ CHECK_EVERY_S = 24 * 3600
 RETRY_AFTER_ERROR_S = 3600
 MIN_RECHECK_S = 60          # a manual check this soon after a successful one reuses its result (no request)
 MAX_LIMIT_WAIT_S = 2 * 3600  # GitHub resets within the hour; never trust a reset time further out than this
-LIMIT_MSG = ("GitHub allows 60 anonymous requests per hour per network, shared by every device behind your router, "
-             "and this network has used them up.")
+LIMIT_MSG = "GitHub limits update checks to 60 per hour per network"   # the UI adds "; try again at HH:MM."
 TICK_S = 30.0  # how often the scheduler thread looks at the clock
 NO_KEY_MSG = ("No release signing key is bundled in this plugin build, so firmware updates are disabled "
               "(the maintainer has not published the production key yet).")
@@ -146,7 +145,7 @@ class FirmwareManager:
             self._checking = False
             self._check = {"at": now, "ok": err is None, "error": err, "error_kind": kind,
                            "retry_at": retry_at if limited else None,
-                           "limit_message": (LIMIT_MSG + ("" if err else " Showing the last known release.")) if limited else None}
+                           "limit_message": LIMIT_MSG if limited else None}
             if limited:   # no API request before the reset (an unknown reset: an hour)
                 self._blocked_until = retry_at if retry_at is not None else now + RETRY_AFTER_ERROR_S
             if err is None:
