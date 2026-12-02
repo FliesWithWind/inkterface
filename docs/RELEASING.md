@@ -78,18 +78,21 @@ git log -1            # this is the commit that will be tagged
 
 `VERSION` and `decky/package.json` already say `1.0.0-beta.3`; both workflows refuse a tag that disagrees.
 
+1.0.0-beta.3 is a plugin-only release: the firmware image did not change since `fw-v1.0.0-beta.2` (the build differs only in
+metadata), so only the plugin is tagged and panels stay on 1.0.0-beta.2 (the table above lists the current tag of each kind).
+
 ```sh
-git tag fw-v1.0.0-beta.3
 git tag plugin-v1.0.0-beta.3
-git push origin fw-v1.0.0-beta.3 plugin-v1.0.0-beta.3
+git push origin plugin-v1.0.0-beta.3
 ```
 
-1.0.0-beta.3 is a plugin-only release: the firmware image did not change since `fw-v1.0.0-beta.2`, so only `plugin-v1.0.0-beta.3`
-was tagged and panels stay on 1.0.0-beta.2 (the plugin offers no firmware update). Tag `fw-v` only when the firmware changes.
+`VERSION` is shared. `firmware-release.yml` requires its tag to equal `VERSION`, so the next firmware release is tagged
+`fw-v<VERSION at that time>` (and then both tags can be pushed together, as for beta.2). Do not tag a firmware release
+for a plugin-only version.
 
 ## 6. What CI produces
 
-`firmware-release`: runs the full pytest suite, builds `ee05` with `INKTERFACE_FW_VERSION=1.0.0-beta.3`
+`firmware-release`: runs the full pytest suite, builds `ee05` with `INKTERFACE_FW_VERSION=1.0.0-beta.2`
 (the string the panel reports in HELLO, and the signed manifest version), checks that the version string is in the binary,
 writes a changelog from `git log`, signs `manifest.json` with `INKTERFACE_SIGNING_KEY`, runs `tools/release/verify_release.py`
 with the key bundled in `trust.py` (a wrong or stale secret fails here, before anything is published), and publishes the
@@ -99,7 +102,7 @@ three assets.
 fetches the pinned Pillow (`decky/scripts/vendor.sh`), builds the static idle-preview renderer
 (`decky/scripts/build_idle_render.sh`, output is gitignored and shipped in the zip as `bin/idle_render_host`;
 `make_zip.py` refuses to build without it), builds the zip with `decky/scripts/make_zip.py`, checks its layout and
-publishes `inkterface-plugin-1.0.0-beta.3.zip`.
+publishes `inkterface-plugin-1.0.0-beta.2.zip`.
 
 Watch them with `gh run list --repo FliesWithWind/inkterface` and `gh run watch`. A failed run publishes nothing; fix, delete
 the tag locally and on the remote (`git push origin :refs/tags/<tag>`), and tag again.
@@ -138,7 +141,7 @@ the manifest schema, and the `.bin` size and sha256.
    notice and says it is up to date.
 4. Install the plugin in Decky on a Steam Machine and confirm the pages work in Gaming Mode.
 5. The first real-release OTA is tested by publishing a newer one: change `VERSION`, `decky/package.json` and `CHANGELOG.md`
-   to `1.0.0-beta.3`, release, and install it from the Firmware page.
+   to `1.0.0-beta.2`, release, and install it from the Firmware page.
 
 ## Pre-tag checklist
 

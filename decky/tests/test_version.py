@@ -1,5 +1,6 @@
 """One release version. The VERSION file is the source of truth; everything else must agree with it."""
 import json
+import re
 from pathlib import Path
 
 from inkterface_core.ota import manifest as M
@@ -30,7 +31,11 @@ def test_release_workflows_refuse_a_tag_that_disagrees_with_version_file():
 
 
 def test_changelog_and_releasing_doc_name_this_version():
+    # the plugin version is VERSION; the firmware release may be older (a plugin-only release does not tag fw-v)
     assert f"\n## [{VERSION}]" in (REPO / "CHANGELOG.md").read_text()
     releasing = (REPO / "docs" / "RELEASING.md").read_text()
-    assert f"fw-v{VERSION}" in releasing and f"plugin-v{VERSION}" in releasing
-    assert f"INKTERFACE_FW_VERSION={VERSION}" in (REPO / "docs" / "ota.md").read_text()
+    assert f"plugin-v{VERSION}" in releasing
+    fw = re.search(r"`fw-v(\S+?)`", releasing)
+    assert fw, "RELEASING.md names the current firmware tag in its table"
+    assert M.semver(fw.group(1)) <= M.semver(VERSION)
+    assert f"INKTERFACE_FW_VERSION={fw.group(1)}" in (REPO / "docs" / "ota.md").read_text()
