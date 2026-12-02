@@ -378,6 +378,12 @@ def test_signature_is_checked_before_the_manifest_is_read(gh):
     b'<link href="https://github.com/FliesWithWind/inkterface/releases/tag/fw-v1.0.0-beta.2/../x"/>',
     b'<link href="https://github.com/FliesWithWind/inkterface/releases/tag/fw-v1.0.0-beta.2?x=1"/>',
     b"<link " + b"x" * 5000,
+    b'<link href="https://github.com/FliesWithWind/inkterface/releases/tag/fw-v1.0.0-beta.2\n"/>',   # trailing newline
+    b'<link href="https://github.com/FliesWithWind/inkterface/releases/tag/fw-v1.0.0-beta.2\r\n"/>',
+    b'<link href="https://github.com/FliesWithWind/inkterface/releases/tag/fw-v1.0.0-beta.2 "/>',
+    b'<![CDATA[<link href="https://github.com/FliesWithWind/inkterface/releases/tag/fw-v1.0.0-beta.2"/>]]>',
+    b'<!-- <link href="https://github.com/FliesWithWind/inkterface/releases/tag/fw-v1.0.0-beta.2"/> -->',
+    b'<![CDATA[ never closed <link href="https://github.com/FliesWithWind/inkterface/releases/tag/fw-v1.0.0-beta.2"/>',
 ])
 def test_a_malformed_feed_reports_the_rate_limit(gh, raw):
     gh.publish(PRE, PRE_IMG, doc=manifest_doc(PRE_IMG, PRE, min_plugin_version="0.0.1"))
@@ -386,6 +392,51 @@ def test_a_malformed_feed_reports_the_rate_limit(gh, raw):
         pre_find(gh)
     assert e.value.retry_at == 1893456000.0
     assert not any("/releases/download/" in u for u, _ in gh.calls)   # nothing was fetched from a forged tag
+
+
+def test_forged_links_in_cdata_and_comments_are_ignored_but_real_ones_next_to_them_are_not(gh):
+    for v in ("1.0.0-beta.2", "1.0.0-beta.9"):
+        gh.publish(v, PRE_IMG, doc=manifest_doc(PRE_IMG, v, min_plugin_version="0.0.1"))
+    forged = ('<![CDATA[<link href="https://github.com/%s/releases/tag/fw-v1.0.0-beta.9"/>]]>'
+              '<!-- <link href="https://github.com/%s/releases/tag/fw-v1.0.0-beta.9"/> -->') % (G.REPO, G.REPO)
+    feed(gh, raw=f"<feed>{forged}{entry('fw-v1.0.0-beta.2')}<!-- a -->{forged}</feed>".encode())
+    assert pre_find(gh, installed_fw="1.0.0-beta.1").tag == "fw-v1.0.0-beta.2"
+    assert all("beta.9" not in u for u, _ in gh.calls)
+
+
+def test_strip_inert_is_exact():
+    assert G._strip_inert("a<!--x-->b<![CDATA[y]]>c<!--z") == "abc"
+    assert G._strip_inert("a<![CDATA[<!-- ]]>b-->c") == "ab-->c"   # a comment opener inside CDATA is CDATA
+    assert G._strip_inert("plain") == "plain" and G._strip_inert("") == ""
+
+
+@pytest.mark.parametrize("unit", [b"<link ", b'<link href="', b'href="', b"<!--", b"<![CDATA[", b"<link <!-- ", b"<link href='x' <"])
+def test_a_hostile_feed_of_the_maximum_size_parses_fast(gh, unit):
+    import time
+    raw = (unit * (G.MAX_FEED // len(unit)))[:G.MAX_FEED]
+    feed(gh, raw=raw)
+    t = time.perf_counter()
+    with pytest.raises(E.RateLimited):
+        pre_find(gh)
+    assert time.perf_counter() - t < 0.5
+
+
+def test_a_semver_with_a_trailing_newline_or_space_is_rejected():
+    from inkterface_core.ota import manifest as M
+    for v in ("1.0.0\n", "1.0.0-beta.2\n", "1.0.0\r\n", "1.0.0 "):
+        with pytest.raises(ValueError):
+            M.semver(v)
+
+
+def test_urllib_fetch_turns_an_invalid_url_into_a_network_error(monkeypatch):
+    import http.client
+
+    def boom(*a, **k):
+        raise http.client.InvalidURL("URL can't contain control characters")
+
+    monkeypatch.setattr(G.urllib.request, "urlopen", boom)
+    with pytest.raises(E.NetworkError):
+        G.urllib_fetch("https://github.com/x", 10)
 
 
 def test_an_oversized_feed_reports_the_rate_limit(gh):

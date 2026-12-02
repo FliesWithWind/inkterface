@@ -762,6 +762,17 @@ def test_rate_limited_prerelease_plugin_still_finds_the_release_through_the_feed
         assert r.fw["latest"]["version"] == "1.0.0-beta.2" and r.fw["update_available"] is True
 
 
+def test_a_hostile_feed_ends_in_the_friendly_rate_limit_message_never_raw_exception_text(tmp_path):
+    with Rig(tmp_path, publish=None, version="1.0.0-beta.2", installed="1.0.0-beta.1") as r:
+        r.gh.routes[f"https://github.com/{github.REPO}/releases.atom"] = (
+            f'<feed><link href="https://github.com/{github.REPO}/releases/tag/fw-v1.0.0-beta.2\n"/></feed>').encode()
+        r.gh.routes[LIST] = LIMITED(**{"retry-after": "600"})
+        r.clock.t += 24 * 3600
+        c = r.check()["check"]
+        assert c["ok"] is False and c["error_kind"] == "RateLimited" and c["retry_at"] is not None
+        assert c["limit_message"] == FW.LIMIT_MSG and "unexpected" not in c["error"] and "InvalidURL" not in c["error"]
+
+
 @pytest.mark.parametrize("route,kind", [
     (github.Response(404), "BadResponse"),
     (github.Response(502), "NetworkError"),

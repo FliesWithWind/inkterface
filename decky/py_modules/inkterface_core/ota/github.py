@@ -18,6 +18,7 @@ pre-release plugin) - stands in. Everything that comes out of any path goes thro
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import logging
 import os
@@ -75,7 +76,7 @@ def urllib_fetch(url: str, max_bytes: int, headers: dict | None = None, timeout:
             if len(body) > max_bytes:
                 raise TooLarge(f"response from {url} exceeds {max_bytes} bytes")
             return Response(r.status, body, {k.lower(): v for k, v in r.headers.items()})
-    except (urllib.error.URLError, OSError, ValueError) as e:  # TimeoutError, http.client errors, ssl
+    except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException) as e:  # TimeoutError, InvalidURL, ssl
         raise NetworkError(f"cannot reach GitHub: {tls.describe(e)}") from None
 
 
@@ -332,8 +333,24 @@ def _without_api(fetch: Fetch, public_key: bytes | None, plugin_version: str, in
 
 # Atom: the entry's own <link rel="alternate" href=".../releases/tag/<tag>"/>. The release notes in <content> are
 # entity-escaped, so a literal <link> in them cannot be forged; the regex (not an XML parser) also takes no entities.
-_FEED_LINK = re.compile(r"<link\b[^>]*>")
-_FEED_HREF = re.compile(r'\bhref="([^"]{1,300})"')
+# Every pattern is linear on hostile input (`[^<>]*`: a tag cannot contain another `<`); comments and CDATA are cut out first,
+# since a <link> inside them is text, not an entry.
+_FEED_LINK = re.compile(r"<link\b[^<>]*>")
+_FEED_HREF = re.compile(r'\bhref="([^"\s<>]{1,300})"')
+_FEED_INERT = re.compile(r"<!--|<!\[CDATA\[")
+
+
+def _strip_inert(text: str) -> str:
+    """`text` without comments and CDATA sections (an unterminated one swallows the rest). One pass, no backtracking."""
+    out, i = [], 0
+    while (m := _FEED_INERT.search(text, i)):
+        out.append(text[i:m.start()])
+        end = text.find("-->" if m.group() == "<!--" else "]]>", m.end())
+        if end < 0:
+            return "".join(out)
+        i = end + 3
+    out.append(text[i:])
+    return "".join(out)
 
 
 def _newest_in_feed(fetch: Fetch, repo: str, include_prerelease: bool) -> str:
@@ -345,7 +362,7 @@ def _newest_in_feed(fetch: Fetch, repo: str, include_prerelease: bool) -> str:
     body = _get(fetch, f"https://github.com/{repo}/releases.atom", MAX_FEED, "the release feed")
     prefix = f"https://github.com/{repo}/releases/tag/"
     best = None
-    for link in _FEED_LINK.findall(body.decode("utf-8", "replace")):
+    for link in _FEED_LINK.findall(_strip_inert(body.decode("utf-8", "replace"))):
         h = _FEED_HREF.search(link)
         if not h or not h.group(1).startswith(prefix + TAG_PREFIX):
             continue
