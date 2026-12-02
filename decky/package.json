@@ -1,6 +1,6 @@
 {
   "name": "inkterface-decky",
-  "version": "1.0.0-beta.2",
+  "version": "1.0.0-beta.3",
   "description": "Inkterface Decky Loader plugin: drives an EE05 e-paper panel over USB",
   "type": "module",
   "scripts": {

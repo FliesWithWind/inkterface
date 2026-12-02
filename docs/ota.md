@@ -152,20 +152,20 @@ python3 tools/release/gen_keypair.py \
 The first release, step by step: [RELEASING.md](RELEASING.md). In short, cutting a firmware release:
 
 ```bash
-git tag fw-v1.0.0-beta.2 && git push origin fw-v1.0.0-beta.2   # the tag must equal VERSION
+git tag fw-v1.0.0-beta.3 && git push origin fw-v1.0.0-beta.3   # the tag must equal VERSION
 ```
 
 `firmware-release.yml` then: runs the full pytest suite, builds `ee05` with
-`INKTERFACE_FW_VERSION=1.0.0-beta.2` and the public example `idle_config.h` (Wi-Fi/Steam secrets come
+`INKTERFACE_FW_VERSION=1.0.0-beta.3` and the public example `idle_config.h` (Wi-Fi/Steam secrets come
 from NVS, none are in the image), writes the changelog from `git log` since the previous
 `fw-v` tag, signs with `INKTERFACE_SIGNING_KEY`, runs `tools/release/verify_release.py` with the
 bundled public key (a wrong or stale secret fails here, before publishing), and creates the
 release with the three assets. Locally the same steps are:
 
 ```bash
-INKTERFACE_FW_VERSION=1.0.0-beta.2 pio run -e ee05    # in firmware/
+INKTERFACE_FW_VERSION=1.0.0-beta.3 pio run -e ee05    # in firmware/
 python3 tools/release/sign_manifest.py firmware/.pio/build/ee05/firmware.bin \
-    --version 1.0.0-beta.2 --key-file <path-to-private-key> --out-dir dist
+    --version 1.0.0-beta.3 --key-file <path-to-private-key> --out-dir dist
 python3 tools/release/verify_release.py dist
 ```
 
