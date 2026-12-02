@@ -53,6 +53,11 @@ renders to PNGs. Hardware bench tools (`decky/tools/send_test.py`, `edge_test.py
 panel, so use them only on a machine you own and never on `/dev/ttyACM0` or `ttyACM1`, which are
 game controllers on a Steam Machine. The panel is identified by USB VID `303a`.
 
+The stateful property tests (`decky/tests/extsources/test_ext_pinning_pbt.py`) run at a fixed size in every pull request. A larger run
+with random seeds is scheduled nightly (`.github/workflows/nightly.yml`); locally `INKTERFACE_PBT_PROFILE=nightly python3 -m pytest
+decky/tests/extsources/test_ext_pinning_pbt.py` runs the same, and `INKTERFACE_PBT_SCALE=0.1` shrinks either size. When you change what such a
+test guards, plant the bug it should catch and check that the `ci` profile still fails.
+
 ## The rule: every change ships with tests
 
 * New logic gets tests for the normal path and its edge cases (empty, malformed, boundary,

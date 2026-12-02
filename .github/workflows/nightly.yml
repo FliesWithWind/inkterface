@@ -1,0 +1,30 @@
+name: nightly
+
+# The larger run of the stateful property tests (decky/tests/extsources/test_ext_pinning_pbt.py): random seeds and several times the
+# examples of the pull-request run, so that a bug which needs a long, unlikely walk is found here instead of by a reviewer.
+# On failure the shrunk sequence is in the job log.
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  stateful:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - run: pip install pytest==9.1.1 hypothesis==6.170.27
+      - name: Fetch the pinned, sha256-checked Pillow (not in git)
+        run: decky/scripts/vendor.sh
+      - name: Stateful property tests, nightly size
+        env:
+          INKTERFACE_PBT_PROFILE: nightly
+        run: python3 -m pytest -q -p no:cacheprovider decky/tests/extsources/test_ext_pinning_pbt.py decky/tests/extsources/test_ext_hosts_pbt.py
